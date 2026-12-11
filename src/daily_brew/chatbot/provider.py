@@ -1,19 +1,41 @@
 import asyncio
 from dataclasses import dataclass
-from typing import Annotated, Protocol
+from typing import Annotated, Protocol, Self
 
 import httpx
-from pydantic import BaseModel, Field, StrictInt, ValidationError
+from pydantic import BaseModel, Field, StrictInt, ValidationError, model_validator
 
 from daily_brew.core.config import LLMSettings
 
 Count = Annotated[StrictInt, Field(ge=0)]
 
 
+class PromptTokenDetails(BaseModel):
+    cached_tokens: Count | None = None
+
+
 class Usage(BaseModel):
     prompt_tokens: Count
     completion_tokens: Count
     total_tokens: Count
+    prompt_tokens_details: PromptTokenDetails | None = None
+
+    @property
+    def cached_input_tokens(self) -> int | None:
+        return (
+            self.prompt_tokens_details.cached_tokens
+            if self.prompt_tokens_details
+            else None
+        )
+
+    @model_validator(mode="after")
+    def validate_cached_tokens(self) -> Self:
+        if (
+            self.cached_input_tokens is not None
+            and self.cached_input_tokens > self.prompt_tokens
+        ):
+            raise ValueError("Cached input exceeds prompt tokens")
+        return self
 
 
 class Message(BaseModel):

@@ -4,6 +4,7 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from time import perf_counter
 
 import httpx
 
@@ -20,7 +21,13 @@ async def evaluate(provider: Provider, model: str, mock: bool) -> bool:
         or not all(q.strip() for q in questions)
     ):
         raise ValueError("Expected 15 distinct, nonempty questions")
-    records = [asdict(await ask(q, provider, model)) for q in questions]
+    start = perf_counter()
+    records = []
+    for question in questions:
+        if records and not mock:
+            await asyncio.sleep(10)
+        records.append(asdict(await ask(question, provider, model)))
+    duration = perf_counter() - start
     mode = "mock" if mock else "live"
     output = Path("results") / (
         "results_mock.json" if mock else "results_baseline.json"
@@ -30,7 +37,10 @@ async def evaluate(provider: Provider, model: str, mock: bool) -> bool:
         mode="w", encoding="utf-8", dir=output.parent, delete=False
     ) as stream:
         json.dump(
-            {"mode": mode, "records": records}, stream, indent=2, ensure_ascii=False
+            {"mode": mode, "wall_seconds": duration, "records": records},
+            stream,
+            indent=2,
+            ensure_ascii=False,
         )
         temporary = Path(stream.name)
     temporary.replace(output)

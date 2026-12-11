@@ -25,6 +25,7 @@ class Result:
     input_tokens: int | None = None
     output_tokens: int | None = None
     total_tokens: int | None = None
+    cached_input_tokens: int | None = None
 
 
 async def ask(
@@ -50,4 +51,5 @@ async def ask(
         input_tokens=usage.prompt_tokens if usage else None,
         output_tokens=usage.completion_tokens if usage else None,
         total_tokens=usage.total_tokens if usage else None,
+        cached_input_tokens=usage.cached_input_tokens if usage else None,
     )

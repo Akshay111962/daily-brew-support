@@ -2,6 +2,7 @@ import asyncio
 import json
 import shutil
 from pathlib import Path
+from unittest.mock import AsyncMock, call
 
 import httpx
 import pytest
@@ -26,6 +27,8 @@ def test_dataset_and_wire_contract(tmp_path, monkeypatch):
     for i, question in enumerate(questions, 1):
         assert f"## Q{i:02} — {question}" in rubric
     seen = []
+    sleep = AsyncMock()
+    monkeypatch.setattr(asyncio, "sleep", sleep)
 
     def respond(request):
         payload = json.loads(request.content)
@@ -56,6 +59,9 @@ def test_dataset_and_wire_contract(tmp_path, monkeypatch):
                     "prompt_tokens": 21,
                     "completion_tokens": 5,
                     "total_tokens": 26,
+                    "prompt_tokens_details": {
+                        "cached_tokens": 0 if len(seen) == 1 else 10
+                    },
                 },
             },
         )
@@ -68,6 +74,7 @@ def test_dataset_and_wire_contract(tmp_path, monkeypatch):
 
     asyncio.run(exercise())
     assert seen == questions
+    assert sleep.await_args_list == [call(10)] * 14
     live = json.loads(Path("results/results_baseline.json").read_text())
     mock = json.loads(Path("results/results_mock.json").read_text())
     assert live["mode"] == "live" and mock["mode"] == "mock"
@@ -78,6 +85,9 @@ def test_dataset_and_wire_contract(tmp_path, monkeypatch):
     truncated = live["records"][8]
     assert truncated["error"] == "incomplete_answer" and truncated["answer"] is None
     assert truncated["total_tokens"] == 26
+    assert truncated["cached_input_tokens"] == 10
+    assert live["records"][0]["cached_input_tokens"] == 0
+    assert failed["cached_input_tokens"] is None
     assert "sensitive diagnostic" not in str(live)
     for row in live["records"]:
         if row["status"] == "ok":
