@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from daily_brew.api.main import app
+from daily_brew.chatbot.baseline import Result
 from daily_brew.core.logging import JsonFormatter
 from daily_brew.support.import_data import import_support_csv
 from scripts.generate_support_data import ORDERS_HEADER, TICKETS_HEADER
@@ -25,6 +26,7 @@ def _clear_all_env(monkeypatch, tmp_path: Path) -> None:
         "DAILY_BREW_API_KEY",
         "DAILY_BREW_RATE_LIMIT_PER_MINUTE",
         "DAILY_BREW_LOG_LEVEL",
+        "DAILY_BREW_WEB_ORIGIN",
         "SUPPORT_STAFF_API_KEY",
         "DAILY_BREW_SUPPORT_DB_PATH",
         "DAILY_BREW_ORDERS_CSV_PATH",
@@ -110,6 +112,132 @@ def _setup_support_workspace(
     _clear_all_env(monkeypatch, tmp_path)
     (tmp_path / ".env").write_text(env_text, encoding="utf-8")
     return db_path
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])
+async def test_browser_sessions_and_staff_workflow(
+    anyio_backend, tmp_path, monkeypatch
+):
+    origin = "https://brew.example"
+    _setup_support_workspace(
+        tmp_path,
+        monkeypatch,
+        f"DAILY_BREW_WEB_ORIGIN={origin}\nSUPPORT_STAFF_API_KEY=staff-fixture\n",
+    )
+    headers = {"Origin": origin, "X-Daily-Brew-Browser": "1"}
+    base = "/api/v1/browser/staff"
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url=origin,
+            headers=headers,
+        ) as client,
+    ):
+        assert (await client.get(base + "/tickets/open")).status_code == 401
+        blocked = await client.post(
+            base + "/session",
+            headers={"Origin": "https://other.example"},
+            json={"key": "staff-fixture"},
+        )
+        assert blocked.status_code == 403
+        invalid = await client.post(base + "/session", json={"key": "sensitive" * 70})
+        assert invalid.status_code == 422 and "sensitive" not in invalid.text
+        assert (
+            await client.post(base + "/session", json={"key": "bad"})
+        ).status_code == 401
+        signed_in = await client.post(base + "/session", json={"key": "staff-fixture"})
+        assert signed_in.status_code == 204
+        cookie = signed_in.headers["set-cookie"].lower()
+        assert all(
+            value in cookie for value in ("httponly", "secure", "samesite=strict")
+        )
+        assert "staff-fixture" not in cookie
+        assert (await client.get(base + "/session")).status_code == 204
+        result = await client.post(base + "/orders/search", json={"query": "DB10231"})
+        assert {order["order_id"] for order in result.json()["orders"]} == {
+            "DB10231",
+            "DB10233",
+        }
+        assert result.headers["cache-control"] == "no-store"
+        assert (await client.get(base + "/flags")).status_code == 200
+        assert (
+            await client.put(
+                base + "/tickets/T501/draft",
+                headers={"Origin": "https://other.example"},
+                json={"draft_text": "Blocked"},
+            )
+        ).status_code == 403
+        saved = await client.put(
+            base + "/tickets/T501/draft", json={"draft_text": "Draft only"}
+        )
+        assert saved.json()["sent"] is False
+        opened = await client.get(base + "/tickets/open")
+        assert any(
+            item["saved_draft"] and item["saved_draft"]["draft_text"] == "Draft only"
+            for item in opened.json()["tickets"]
+        )
+        assert (await client.get("/api/v1/internal/tickets/open")).status_code == 401
+        token = client.cookies.get("daily_brew_staff")
+        assert (await client.delete(base + "/session")).status_code == 204
+        assert (await client.get(base + "/session")).status_code == 401
+        client.cookies.set("daily_brew_staff", token, domain="brew.example")
+        assert (await client.get(base + "/session")).status_code == 401
+        client.cookies.clear()
+        await client.post(base + "/session", json={"key": "staff-fixture"})
+        token = client.cookies.get("daily_brew_staff", domain="brew.example")
+        app.state.browser_access.sessions[token] = 0
+        assert (await client.get(base + "/session")).status_code == 401
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])
+async def test_browser_chat_uses_service_and_keeps_programmatic_auth(
+    anyio_backend,
+    tmp_path,
+    monkeypatch,
+):
+    origin = "http://127.0.0.1:5173"
+    _setup_support_workspace(
+        tmp_path,
+        monkeypatch,
+        (
+            f"DAILY_BREW_WEB_ORIGIN={origin}\nDAILY_BREW_API_KEY=programmatic\n"
+            "DAILY_BREW_RATE_LIMIT_PER_MINUTE=1\n"
+        ),
+    )
+
+    class ChatService:
+        async def answer_question(self, question):
+            assert question == "Coffee?"
+            return Result(
+                question,
+                "model",
+                1.0,
+                "ok",
+                answer="Integration fixture",
+                retrieval_status="SUPPORTED",
+                final_verification_decision="PASS",
+            )
+
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url=origin,
+        ) as client,
+    ):
+        app.state.chatbot_ready = True
+        app.state.chat_service = ChatService()
+        body = {"question": "Coffee?"}
+        route = "/api/v1/browser/chat"
+        assert (await client.post(route, json=body)).status_code == 403
+        hdr = {"Origin": origin, "X-Daily-Brew-Browser": "1"}
+        result = await client.post(route, json=body, headers=hdr)
+        assert result.json()["answer"] == "Integration fixture"
+        assert (await client.post(route, json=body, headers=hdr)).status_code == 429
+        assert (await client.post("/api/v1/chat", json=body)).status_code == 401
 
 
 @pytest.mark.anyio

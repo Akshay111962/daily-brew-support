@@ -52,6 +52,7 @@ class LLMSettings:
 class APISettings:
     api_key: str | None = field(default=None, repr=False)
     rate_limit_per_minute: int = 30
+    web_origin: str | None = None
 
     @classmethod
     def load(cls, env_file: Path = Path(".env")) -> APISettings:
@@ -69,7 +70,11 @@ class APISettings:
             raise ValueError(
                 "DAILY_BREW_RATE_LIMIT_PER_MINUTE must be a positive integer"
             )
-        return cls(api_key=api_key, rate_limit_per_minute=limit)
+        return cls(
+            api_key=api_key,
+            rate_limit_per_minute=limit,
+            web_origin=(values.get("DAILY_BREW_WEB_ORIGIN") or "").strip() or None,
+        )
 
 
 DEFAULT_SUPPORT_DB_PATH = Path("data/support.sqlite3")

@@ -1,5 +1,18 @@
 # Engineering research
 
+## Prompt 11 frontend — 12 December 2026
+
+The reference HTML and React sample use warm tinted photography, large editorial type, a marquee, section links and scrapbook-inspired cards. Daily Brew adopts that vocabulary with original layouts, product copy from its KB and original generated photography. The reference checkout contained third-party media links and no root license file for its own media, so no reference media was reused.
+
+Original photography uses the built-in image generator. The production JPEGs are in [frontend/src/media](../frontend/src/media).
+
+- Hero prompt. “Photorealistic editorial specialty coffee website hero, wide landscape. An amber iced cold brew in a short elegant rippled glass, large clear ice, a plain dark glass bottle and a few coffee beans, arranged on weathered walnut on the RIGHT half. Warm directional amber window light, deep espresso shadows, tactile film grain, rich cream highlights. LEFT half dark and calm for website text. Authentic food photography, no writing, no logos, no graphic design.”
+- Story and guide prompt. “A single wide editorial coffee photography diptych divided exactly at the vertical middle, each half composed as a standalone image: left half close-up hands slowly pouring hot water from matte copper kettle into a hand-thrown cream ceramic coffee dripper in afternoon café window light; right half top down dark roasted coffee beans in a rustic canvas scoop and ceramic cup on parchment. Moody espresso color with warm amber, film grain, analog photography, no type or branding.”
+
+React 19 with strict TypeScript 5.9 gives reusable UI components and explicit API contracts. Vite 7 and Tailwind CSS 4 match the reference toolchain and support the installed Node 24. Vite's proxy provides one browser origin in development, and FastAPI serves the production assets. A separate SSR deployment would add infrastructure, while manual DOM templating would duplicate interaction state across the chat and dashboard. [React](https://react.dev/learn) · [TypeScript strict](https://www.typescriptlang.org/tsconfig/strict.html) · [Vite proxy](https://vite.dev/config/server-options.html#server-proxy) · [Tailwind Vite](https://tailwindcss.com/docs/installation/using-vite) · [FastAPI static files](https://fastapi.tiangolo.com/tutorial/static-files/)
+
+The staff browser uses a server-side opaque session with cookie flags and exact-origin checks. Keeping the reusable credential in browser storage would expose it to frontend scripts. Existing machine clients continue using the protected API. Process-local sessions fit a single worker and avoid adding infrastructure. [MDN cookie attributes](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie)
+
 ## SQLite indexing, WAL concurrency, and FastAPI internal security — 12 December 2026
 
 Researched official FastAPI, Python `sqlite3`, and SQLite documentation before designing Part C (internal order tracking, ticket management, and 100k-row scalability):
