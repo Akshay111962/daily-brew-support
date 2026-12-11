@@ -1,14 +1,20 @@
 # Architecture
 
-Uvicorn serves a single FastAPI ASGI application. During lifespan startup the application reads settings once, validates the log level and configures the application logger. A configuration error stops startup. The health handler returns a constant JSON response without disk, database or network access. It measures process liveness only.
+Uvicorn serves a single FastAPI ASGI application. During lifespan startup the application reads logging, API security, and optional LLM settings, builds one `httpx.AsyncClient` connection pool, one `KnowledgeRetriever` index, one `BrewBuddyService`, and a per-client `SlidingWindowRateLimiter` on `app.state`, closing the retriever and HTTP client on shutdown. A logging configuration error stops startup; missing/invalid LLM credentials leave the chatbot unready without breaking liveness. `GET /health` returns a constant JSON response for process liveness only, while `GET /ready` checks retrieval and LLM readiness separately. `POST /api/v1/chat` enforces API access control (`DAILY_BREW_API_KEY` or loopback-only local access), validates `ChatRequest`, delegates to `BrewBuddyService` (which invokes `daily_brew.chatbot.baseline.ask` with `verification_mode="deterministic"`), and maps upstream errors to sanitized HTTP status codes.
 
 | Module | Responsibility |
 | --- | --- |
-| `daily_brew.api.main` | Application lifecycle, HTTP contract and response typing |
-| `daily_brew.core.config` | Immutable settings and precedence across environment, local file and defaults |
+| `daily_brew.api.main` | Application lifecycle, `/health` liveness, `/ready` readiness, and router registration |
+| `daily_brew.api.routes.chat` | `POST /api/v1/chat` transport, API key/rate-limit dependencies, and safe error mapping |
+| `daily_brew.api.schemas.chat` | Pydantic v2 request/response and readiness validation contracts |
+| `daily_brew.api.services` | `BrewBuddyService` adapter over `chatbot.baseline.ask` and `SlidingWindowRateLimiter` |
+| `daily_brew.chatbot.retrieval` | Atomic chunk validation, FTS5/BM25, normalization, RRF, and CRAG-inspired gating |
+| `daily_brew.chatbot.verification` | Evidence-contract verification (`PASS`, `REVISE`, `ABSTAIN`) and optional LLM verifier |
+| `daily_brew.chatbot.baseline` | RAG + verification orchestration, single-pass correction, and CLI benchmark runner |
+| `daily_brew.core.config` | Immutable settings (`Settings`, `LLMSettings`, `APISettings`) across env, `.env`, and defaults |
 | `daily_brew.core.logging` | JSON formatting and application-scoped stderr handler |
-| `tests/unit` | Configuration precedence, validation and log encoding |
-| `tests/integration` | HTTP contract through ASGI with application lifespan |
+| `tests/unit` | Configuration precedence, retrieval metrics, verification contracts, and chatbot error paths |
+| `tests/integration` | HTTP contract (`/health`, `/ready`, `/api/v1/chat`), lifecycle cleanup, and evaluation CLI |
 
 ## Planned boundaries
 

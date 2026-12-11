@@ -142,8 +142,15 @@ def _build_correction_prompt(
     )
     return (
         f"Customer question:\n{question}\n\n"
-        f"Previous draft (failed verification):\n{draft}\n\n"
-        f"Fix every issue below using ONLY the Retrieved evidence:\n{feedback}"
+        f"Previous draft:\n{draft}\n\n"
+        "Revise the previous draft to fix every issue listed below:\n"
+        f"{feedback}\n\n"
+        "Revision rules:\n"
+        "- Preserve all valid documented facts from the previous draft and do not "
+        "omit required details from the Retrieved evidence.\n"
+        "- Remove ONLY the unsupported claims or violations; never invent alternative "
+        "ingredients (such as milk alternatives, plant milk, or cream).\n"
+        "- Match the customer's language (English or Hinglish) where practical."
     )
 
 

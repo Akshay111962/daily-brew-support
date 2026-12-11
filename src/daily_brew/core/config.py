@@ -46,3 +46,27 @@ class LLMSettings:
         if not key:
             raise ValueError("Live evaluation requires LLM_API_KEY")
         return cls(BASELINE_MODEL, key)
+
+
+@dataclass(frozen=True)
+class APISettings:
+    api_key: str | None = field(default=None, repr=False)
+    rate_limit_per_minute: int = 30
+
+    @classmethod
+    def load(cls, env_file: Path = Path(".env")) -> APISettings:
+        values = {**dotenv_values(env_file, interpolate=False), **os.environ}
+        raw_key = (values.get("DAILY_BREW_API_KEY") or "").strip()
+        api_key = raw_key or None
+        raw_limit = (values.get("DAILY_BREW_RATE_LIMIT_PER_MINUTE") or "30").strip()
+        try:
+            limit = int(raw_limit)
+        except ValueError as exc:
+            raise ValueError(
+                "DAILY_BREW_RATE_LIMIT_PER_MINUTE must be a positive integer"
+            ) from exc
+        if limit < 1:
+            raise ValueError(
+                "DAILY_BREW_RATE_LIMIT_PER_MINUTE must be a positive integer"
+            )
+        return cls(api_key=api_key, rate_limit_per_minute=limit)

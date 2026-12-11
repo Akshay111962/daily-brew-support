@@ -317,3 +317,106 @@ def test_llm_verifier_provider_failure_and_malformed_json():
     res_429 = asyncio.run(run_429())
     assert res_429.status == "error"
     assert res_429.error == "rate_limited"
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        (
+            "Daily Brew’s guidelines don’t cover refrigeration or freezing "
+            "for coffee beans."
+        ),
+        (
+            "Daily Brew's guidelines don't cover refrigeration or freezing "
+            "for coffee beans."
+        ),
+        "Our guidance does not cover refrigeration or freezing for beans.",
+        "Daily Brew's guide doesn't cover keeping beans in a fridge or freezer.",
+        "Daily Brew’s guide doesn’t cover fridge or freezer storage.",
+        "Our guidelines do not include refrigeration or freezing advice.",
+        "The knowledge base does not include fridge or freezer storage for beans.",
+        "Refrigeration or freezing isn't documented for coffee beans.",
+        "Refrigeration or freezing is not documented for coffee beans.",
+        "Refrigeration or freezing guidance is not specified.",
+        "No guidance is available on keeping coffee beans in the fridge or freezer.",
+    ],
+)
+def test_h04_valid_undocumented_statements_pass(phrase):
+    chunks = _chunk_inputs(["KB-001b"])
+    answer = (
+        f"{phrase} Keep beans in an airtight container away from sunlight and use "
+        "within 4 weeks of opening. Contact our support team for further help."
+    )
+    res = verify_answer(
+        "Can I keep my coffee beans in the fridge or freezer?",
+        answer,
+        "PARTIAL",
+        chunks,
+        ("Refrigeration or freezing guidance for coffee beans is not specified.",),
+    )
+    assert res.decision == "PASS", res.issues
+
+
+@pytest.mark.parametrize(
+    "bad_claim",
+    [
+        "Keep beans in the refrigerator for best results.",
+        "Freeze the coffee beans to extend freshness.",
+        "Avoid refrigeration because it damages coffee beans.",
+        "Refrigeration is not recommended for coffee beans.",
+        "Refrigeration isn’t recommended for coffee beans.",
+    ],
+)
+def test_h04_still_rejects_unsupported_refrigeration_claims(bad_claim):
+    chunks = _chunk_inputs(["KB-001b"])
+    answer = (
+        f"{bad_claim} Keep beans in an airtight container away from sunlight and use "
+        "within 4 weeks of opening. Support can help if needed."
+    )
+    res = verify_answer(
+        "Can I keep my coffee beans in the fridge or freezer?",
+        answer,
+        "PARTIAL",
+        chunks,
+        ("Refrigeration or freezing guidance for coffee beans is not specified.",),
+    )
+    assert res.decision == "REVISE"
+    assert any(i.category == "UNSUPPORTED_CLAIM" for i in res.issues)
+
+
+def test_h03_hinglish_correction_preserves_valid_serving_facts():
+    captured_prompts = []
+
+    class HinglishCorrectingProvider:
+        async def generate(self, model: str, system: str, question: str) -> Reply:
+            captured_prompts.append(question)
+            if len(captured_prompts) == 1:
+                return Reply(
+                    "Original bottled cold brew ko chilled serve karein, straight ya "
+                    "ice ke upar. Milk (ya milk alternative) add karein; ready to "
+                    "drink hai, dilution optional hai.",
+                    None,
+                )
+            return Reply(
+                "Original bottled cold brew ko chilled serve karein, straight ya "
+                "ice ke upar. Taste ke liye milk add kar sakte hain; ready to "
+                "drink hai aur dilution optional hai.",
+                None,
+            )
+
+    res = asyncio.run(
+        ask(
+            "Original bottled cold brew ko kaise serve karun? "
+            "Isme aur kya add kar sakta hu?",
+            HinglishCorrectingProvider(),
+            BASELINE_MODEL,
+            verification_mode="deterministic",
+        )
+    )
+    assert len(captured_prompts) == 2
+    assert "Preserve all valid documented facts" in captured_prompts[1]
+    assert res.correction_attempted is True
+    assert res.final_verification_decision == "PASS"
+    assert res.fallback_used is False
+    assert "milk" in (res.answer or "").lower()
+    assert "milk alternative" not in (res.answer or "").lower()

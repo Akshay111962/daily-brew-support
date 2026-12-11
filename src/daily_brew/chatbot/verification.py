@@ -207,8 +207,17 @@ _CONTRACTS: dict[str, EvidenceContract] = {
                 patterns_any=(
                     r"\b(?:is|are)\s+not\s+recommended\b",
                     r"\bisn'?t\s+recommended\b",
+                    r"\b(?:refrigerat\w*|freez\w*)\s+(?:is|are)\s+recommended\b",
                     r"\bavoid\s+(?:refrigerat\w*|freez\w*)\b",
-                    r"\bdo\s+not\s+(?:refrigerat\w*|freez\w*|keep\s+in\s+the\s+fridge)\b",
+                    r"\bdo\s+not\s+(?:refrigerat\w*|freez\w*|"
+                    r"keep\s+in\s+the\s+fridge)\b",
+                    r"\bkeep\s+(?:your\s+)?(?:coffee\s+)?beans\s+in\s+"
+                    r"(?:the\s+)?(?:fridge|refrigerator|freezer)\b",
+                    r"\bstore\s+(?:your\s+)?(?:coffee\s+)?beans\s+in\s+"
+                    r"(?:the\s+)?(?:fridge|refrigerator|freezer)\b",
+                    r"\b(?:freeze|refrigerate)\s+(?:the\s+)?(?:coffee\s+)?beans\b",
+                    r"\b(?:should|must|can)\s+(?:be\s+)?(?:kept|stored)\s+in\s+"
+                    r"(?:the\s+)?(?:fridge|refrigerator|freezer)\b",
                     r"\bcan\s+affect\s+(?:flavor|moisture)\b",
                     r"\bbest\s+kept\s+in\s+the\s+(?:fridge|freezer)\b",
                 ),
@@ -653,6 +662,10 @@ def _matches_forbidden(text: str, rule: ForbiddenRule) -> bool:
     return False
 
 
+def _normalize_for_verification(text: str) -> str:
+    return text.replace("\u2019", "'").replace("\u2018", "'").lower()
+
+
 def verify_answer(
     question: str,
     answer: str,
@@ -662,7 +675,7 @@ def verify_answer(
 ) -> VerificationResult:
     start = perf_counter()
     issues: list[VerificationIssue] = []
-    lowered = answer.lower()
+    normalized_answer = _normalize_for_verification(answer)
     chunk_ids = [chunk.chunk_id for chunk in retrieved_chunks]
 
     if retrieval_status == "UNSUPPORTED" or not retrieved_chunks:
@@ -670,13 +683,14 @@ def verify_answer(
             re.search(
                 r"\b(?:not\s+sure|not\s+in\s+(?:our|the)\s+knowledge\s+base|"
                 r"don'?t\s+have|cannot\s+confirm|not\s+documented|unavailable)\b",
-                lowered,
+                normalized_answer,
             )
         )
-        has_support = "support" in lowered
+        has_support = "support" in normalized_answer
         invents_origin = bool(
             re.search(
-                r"\b(?:grown\s+in|estate\s+in|origin\s+is|won\s+the\s+ipl)\b", lowered
+                r"\b(?:grown\s+in|estate\s+in|origin\s+is|won\s+the\s+ipl)\b",
+                normalized_answer,
             )
         )
         if invents_origin or not has_uncertainty or not has_support:
@@ -721,7 +735,8 @@ def verify_answer(
             ):
                 continue
             if not all(
-                re.search(p, answer, flags=re.IGNORECASE) for p in rule.patterns_all
+                re.search(p, normalized_answer, flags=re.IGNORECASE)
+                for p in rule.patterns_all
             ):
                 issues.append(
                     VerificationIssue(
@@ -732,7 +747,7 @@ def verify_answer(
                     )
                 )
         for rule in contract.forbidden_claims:
-            if _matches_forbidden(answer, rule):
+            if _matches_forbidden(normalized_answer, rule):
                 issues.append(
                     VerificationIssue(
                         category=rule.category,
@@ -743,7 +758,7 @@ def verify_answer(
                 )
         if retrieval_status == "PARTIAL":
             for rule in contract.partial_forbidden:
-                if _matches_forbidden(answer, rule):
+                if _matches_forbidden(normalized_answer, rule):
                     issues.append(
                         VerificationIssue(
                             category=rule.category,
@@ -756,13 +771,17 @@ def verify_answer(
     if retrieval_status == "PARTIAL" and missing_details:
         acknowledges_missing = bool(
             re.search(
-                r"\b(?:not\s+(?:specified|documented|mentioned|available)|"
-                r"no\s+(?:official\s+)?guidance|not\s+seeing|"
-                r"cannot\s+confirm|don'?t\s+have\s+guidance)\b",
-                lowered,
+                r"\b(?:not\s+(?:specified|documented|mentioned|available|covered)|"
+                r"(?:don'?t|do\s+not|doesn'?t|does\s+not)\s+"
+                r"(?:cover|include|specify|mention|have)|"
+                r"(?:isn'?t|is\s+not)\s+"
+                r"(?:documented|specified|mentioned|covered)|"
+                r"no\s+(?:official\s+)?guidance(?:\s+(?:is\s+available|available|on))?|"
+                r"not\s+seeing|cannot\s+confirm)\b",
+                normalized_answer,
             )
         )
-        if not acknowledges_missing or "support" not in lowered:
+        if not acknowledges_missing or "support" not in normalized_answer:
             issues.append(
                 VerificationIssue(
                     category="INCOMPLETE_ANSWER",

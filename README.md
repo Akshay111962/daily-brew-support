@@ -1,6 +1,6 @@
 # Daily Brew
 
-Daily Brew is a software engineering take-home project for a coffee business. Part B includes the Brew Buddy command-line chatbot and its evaluation dataset. The FastAPI service provides a liveness endpoint. Part C order lookup, persistence and the frontend are future work.
+Daily Brew is a software engineering take-home project for a coffee business. Part B includes the Brew Buddy command-line chatbot, FastAPI HTTP chatbot API (`POST /api/v1/chat`, `GET /ready`), and evaluation datasets. The FastAPI `/health` endpoint checks process liveness independently of LLM credentials. Part C order lookup, persistence and the frontend are future work.
 
 ## Run locally on Windows
 
@@ -13,9 +13,9 @@ python -m venv .tools
 .\.venv\Scripts\python -m uvicorn daily_brew.api.main:app --app-dir src --host 127.0.0.1
 ```
 
-Visit [the health endpoint](http://127.0.0.1:8000/health) for `{"status":"ok"}`. The [interactive API docs](http://127.0.0.1:8000/docs) describe the route. Stop the server with Ctrl+C.
+Visit [the health endpoint](http://127.0.0.1:8000/health) for `{"status":"ok"}` and [the readiness endpoint](http://127.0.0.1:8000/ready) for chatbot readiness (`200` when configured, `503` when `LLM_API_KEY` or KB files are unavailable). The [interactive API docs](http://127.0.0.1:8000/docs) describe `/health`, `/ready`, and `POST /api/v1/chat`. Stop the server with Ctrl+C.
 
-Configuration is optional. To customize application logging, copy `.env.example` to `.env`. Set `DAILY_BREW_LOG_LEVEL` to DEBUG, INFO, WARNING, ERROR or CRITICAL. Process environment values override the file. The default is INFO. Application lifecycle events use JSON. Uvicorn manages its own server and access logs.
+Configuration is optional for `/health`. To customize logging, copy `.env.example` to `.env` and set `DAILY_BREW_LOG_LEVEL` (DEBUG, INFO, WARNING, ERROR, CRITICAL). For `POST /api/v1/chat`, configure `LLM_API_KEY`; optionally set `DAILY_BREW_API_KEY` (required via `X-API-Key` or `Authorization: Bearer` when set; unconfigured deployments block non-loopback callers with `403`) and `DAILY_BREW_RATE_LIMIT_PER_MINUTE` (default `30`). Application lifecycle events and chat metadata use JSON logs without logging secrets or message bodies. Uvicorn manages its own server and access logs.
 
 ## Verify a checkout
 
@@ -46,8 +46,9 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\python -m daily_brew.chatbot --evaluate --dataset eval/questions_prompt5.txt --output results/results_prompt5.json
 .\.venv\Scripts\python -m daily_brew.chatbot --evaluate --dataset eval/questions_prompt5.txt --output results/results_prompt6.json
 .\.venv\Scripts\python -m daily_brew.chatbot --evaluate --dataset eval/questions_prompt5.txt --output results/results_prompt7.json
+.\.venv\Scripts\python -m daily_brew.chatbot --evaluate --dataset eval/questions_prompt5.txt --output results/results_prompt8.json
 ```
 
-Each live evaluation sends the selected question file sequentially (`eval/questions.txt` by default, or a `.txt` path under `eval/` via `--dataset`). Use a separate JSON path under `results/` for each comparison. Omitting `--output` retains `results/results_baseline.json` for the default 15-question live run; custom `--dataset` live runs require `--output` and cannot overwrite frozen evidence (`results_baseline.json`, `results_prompt4.json`, or live `results_prompt5.json`/`results_prompt6.json`). Mock mode works offline and defaults to `results/results_mock.json`. Its fixed answers, null token counts and local timings are development fixtures. See [Prompt 4 comparison](docs/prompt4-evaluation.md), [Prompt 5 evaluation](docs/prompt5-evaluation.md), [Prompt 6 RAG evaluation](docs/prompt6-retrieval-evaluation.md), and [Prompt 7 verification evaluation](docs/prompt7-answer-verification.md).
+Each live evaluation sends the selected question file sequentially (`eval/questions.txt` by default, or a `.txt` path under `eval/` via `--dataset`). Use a separate JSON path under `results/` for each comparison. Omitting `--output` retains `results/results_baseline.json` for the default 15-question live run; custom `--dataset` live runs require `--output` and cannot overwrite frozen evidence (`results_baseline.json`, `results_prompt4.json`, or live `results_prompt5.json`/`results_prompt6.json`). Mock mode works offline and defaults to `results/results_mock.json`. Its fixed answers, null token counts and local timings are development fixtures. See [Prompt 4 comparison](docs/prompt4-evaluation.md), [Prompt 5 evaluation](docs/prompt5-evaluation.md), [Prompt 6 RAG evaluation](docs/prompt6-retrieval-evaluation.md), [Prompt 7 verification evaluation](docs/prompt7-answer-verification.md), and [Prompt 8 FastAPI integration](docs/prompt8-fastapi-integration.md).
 
 For a live run, review each successful answer against [the rubric](eval/expected.md) for required facts, unsupported claims, escalation and medical safety. Accept equivalent English or Hinglish wording. Report errors and the number of answers graded. `status=ok` means the request returned a complete answer. Token counts come from Groq; latency in milliseconds covers the provider call, including network time and response parsing. An unavailable counter is null. The CLI exits unsuccessfully if any request fails and preserves the per-question error codes. Keep benchmark inputs synthetic and outputs local.

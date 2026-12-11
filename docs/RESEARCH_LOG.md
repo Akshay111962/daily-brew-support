@@ -1,5 +1,20 @@
 # Engineering research
 
+## FastAPI chatbot lifecycle, validation, and security — 11 December 2026
+
+Reviewed official documentation for FastAPI lifespan, dependencies, error handling, Pydantic v2 model configuration, and HTTPX async client pooling before integrating Brew Buddy into the HTTP API:
+
+- **Sources**: [FastAPI lifespan events](https://fastapi.tiangolo.com/advanced/events/), [FastAPI dependencies](https://fastapi.tiangolo.com/tutorial/dependencies/), [FastAPI error handling](https://fastapi.tiangolo.com/tutorial/handling-errors/), [Pydantic v2 models](https://docs.pydantic.dev/latest/concepts/models/), [HTTPX async client](https://www.python-httpx.org/async/).
+- **Findings and architecture choices**:
+  - **Shared lifespan resources (`app.state`)**: FastAPI recommends initializing long-lived resources in an `asynccontextmanager` `lifespan` and closing them in `finally`. Storing one `httpx.AsyncClient` (with explicit connection pool limits), one `KnowledgeRetriever`, and one `BrewBuddyService` on `app.state` avoids rebuilding the FTS5 index or opening new TCP sockets per request.
+  - **Liveness vs readiness separation**: Keep `GET /health` credential-free so process liveness does not depend on Groq configuration, and add `GET /ready` to report whether retrieval and `LLMSettings` are ready (`200` vs `503`) without exposing configuration secrets.
+  - **Pydantic v2 strict input validation**: Use `ConfigDict(str_strip_whitespace=True, extra="forbid")` with `min_length=1, max_length=500` on `ChatRequest.question` so empty, whitespace-only, over-length, and malformed payloads fail deterministically at the FastAPI boundary (`422`).
+  - **Safe error mapping and access control**: Map `ProviderError` codes (`timeout`, `rate_limited`, `authentication_error`, `provider_unavailable`, etc.) to `HTTPException` (`504`, `429`, `502`, `503`) with fixed safe detail messages. Guard `POST /api/v1/chat` with optional `DAILY_BREW_API_KEY` (`hmac.compare_digest` on `X-API-Key` or `Authorization: Bearer`), fail-closed `403` for non-loopback requests when unconfigured, and an in-memory per-client sliding-window rate limiter (`429`).
+- **Rejected alternatives**:
+  - *Per-request `AsyncClient` or `KnowledgeRetriever`*: adds TCP/TLS handshake latency and repeated index construction on every call.
+  - *Database-backed sessions or Redis rate limiting*: unnecessary infrastructure for a stateless single-process local/demo API.
+  - *Exposing an unauthenticated public LLM endpoint*: unsafe because `GroqProvider` invokes a metered external API.
+
 ## Evidence-based answer verification and structured judging — 11 December 2026
 
 Reviewed Self-RAG, CRAG, Groq structured outputs, and evaluation literature before adding post-generation answer verification to Brew Buddy:
