@@ -1,4 +1,5 @@
 const base = "/api/v1/browser";
+let csrf: string | null = null;
 
 export class ApiError extends Error {
   constructor(public status: number) {
@@ -27,11 +28,16 @@ export async function api<T>(
     cache: "no-store",
     headers: {
       "X-Daily-Brew-Browser": "1",
+      ...(path.startsWith("/staff/") && method !== "GET" && csrf
+        ? { "X-CSRF-Token": csrf }
+        : {}),
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  if (path.startsWith("/staff/") && response.status === 401) csrf = null;
   if (!response.ok) throw new ApiError(response.status);
+  if (path === "/staff/session") csrf = response.headers.get("X-CSRF-Token");
   return (response.status === 204 ? undefined : await response.json()) as T;
 }
 

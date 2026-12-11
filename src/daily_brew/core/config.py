@@ -53,6 +53,11 @@ class APISettings:
     api_key: str | None = field(default=None, repr=False)
     rate_limit_per_minute: int = 30
     web_origin: str | None = None
+    production: bool = False
+    redis_url: str | None = field(default=None, repr=False)
+    redis_namespace: str = "daily-brew"
+    login_limit: int = 10
+    staff_limit: int = 180
 
     @classmethod
     def load(cls, env_file: Path = Path(".env")) -> APISettings:
@@ -70,10 +75,33 @@ class APISettings:
             raise ValueError(
                 "DAILY_BREW_RATE_LIMIT_PER_MINUTE must be a positive integer"
             )
+        mode = values.get("DAILY_BREW_MODE") or "development"
+        if mode not in {"development", "production"}:
+            raise ValueError("DAILY_BREW_MODE must be development or production")
+        origin = (values.get("DAILY_BREW_WEB_ORIGIN") or "").strip() or None
+        redis_url = (values.get("DAILY_BREW_REDIS_URL") or "").strip() or None
+        if mode == "production" and (
+            not redis_url
+            or not origin
+            or not origin.startswith("https://")
+            or not api_key
+        ):
+            raise ValueError(
+                "Production requires Redis, an HTTPS origin and an API key"
+            )
+        login_limit = int(values.get("DAILY_BREW_LOGIN_LIMIT_PER_MINUTE") or "10")
+        staff_limit = int(values.get("DAILY_BREW_STAFF_LIMIT_PER_MINUTE") or "180")
+        if min(login_limit, staff_limit) < 1:
+            raise ValueError("Staff rate limits must be positive integers")
         return cls(
             api_key=api_key,
             rate_limit_per_minute=limit,
-            web_origin=(values.get("DAILY_BREW_WEB_ORIGIN") or "").strip() or None,
+            web_origin=origin,
+            production=mode == "production",
+            redis_url=redis_url,
+            redis_namespace=values.get("DAILY_BREW_REDIS_NAMESPACE") or "daily-brew",
+            login_limit=login_limit,
+            staff_limit=staff_limit,
         )
 
 

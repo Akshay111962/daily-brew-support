@@ -1,13 +1,13 @@
 import hmac
 import secrets
-from collections import deque
-from time import monotonic
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from daily_brew.api.access_store import ABSOLUTE, AccessStore
+from daily_brew.api.quotas import require_quota
 from daily_brew.api.routes import chat as chat_routes
 from daily_brew.api.routes import internal_support as support
 from daily_brew.api.schemas.chat import ChatRequest, ChatResponse
@@ -22,12 +22,12 @@ from daily_brew.api.schemas.support import (
 from daily_brew.api.services import BrewBuddyService
 from daily_brew.support.service import SupportService
 
-SESSION_SECONDS = 8 * 3600
 COOKIE = "daily_brew_staff"
+CSRF = "X-CSRF-Token"
 
 
 class BrowserAccess:
-    def __init__(self, origin: str, chat_limit: int):
+    def __init__(self, origin: str, chat_limit: int, store: AccessStore):
         parts = urlsplit(origin)
         if (
             origin != f"{parts.scheme}://{parts.netloc}"
@@ -44,18 +44,9 @@ class BrowserAccess:
             )
         self.origin = origin
         self.secure = parts.scheme == "https"
-        self.sessions: dict[str, float] = {}
-        self.chat_attempts: deque[float] = deque()
-        self.login_attempts: deque[float] = deque()
+        self.cookie = f"__Host-{COOKIE}" if self.secure else COOKIE
+        self.store = store
         self.chat_limit = chat_limit
-
-    def limit(self, attempts: deque[float], maximum: int) -> None:
-        now = monotonic()
-        while attempts and attempts[0] <= now - 60:
-            attempts.popleft()
-        if len(attempts) >= maximum:
-            raise HTTPException(429, "Too many requests. Try again shortly.")
-        attempts.append(now)
 
 
 async def browser_access(request: Request) -> BrowserAccess:
@@ -81,12 +72,21 @@ class LoginRequest(BaseModel):
     key: str = Field(min_length=1, max_length=512)
 
 
-async def require_session(request: Request, access: Browser) -> None:
-    token = request.cookies.get(COOKIE, "")
-    expiry = access.sessions.get(token, 0)
-    if expiry <= monotonic():
-        access.sessions.pop(token, None)
+async def require_session(request: Request, access: Browser) -> str:
+    settings = request.app.state.api_settings
+    await require_quota(request, "staff", settings.staff_limit)
+    token = request.cookies.get(access.cookie, "")
+    csrf = await access.store.session(token) if token else None
+    if csrf is None:
+        request.state.security_event = "authentication_failure"
         raise HTTPException(401, "Staff sign-in required")
+    supplied = request.headers.get(CSRF, "")
+    if request.method != "GET" and not hmac.compare_digest(
+        supplied.encode(), csrf.encode()
+    ):
+        request.state.security_event = "csrf_rejected"
+        raise HTTPException(403, "Invalid CSRF token")
+    return csrf
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -96,7 +96,7 @@ async def browser_chat(
     access: Browser,
     service: Annotated[BrewBuddyService, Depends(chat_routes.get_chat_service)],
 ) -> ChatResponse:
-    access.limit(access.chat_attempts, access.chat_limit)
+    await require_quota(request, "chat", access.chat_limit)
     return await chat_routes.chat(payload, request, None, service)
 
 
@@ -104,43 +104,44 @@ async def browser_chat(
 async def login(
     payload: LoginRequest, request: Request, response: Response, access: Browser
 ) -> None:
-    access.limit(access.login_attempts, 10)
+    await require_quota(request, "login", request.app.state.api_settings.login_limit)
     expected = request.app.state.support_settings.staff_api_key
     if not expected:
         raise HTTPException(503, "Staff sign-in is unavailable")
     if not hmac.compare_digest(payload.key.encode(), expected.encode()):
+        request.state.security_event = "authentication_failure"
         raise HTTPException(401, "Invalid staff credential")
-    now = monotonic()
-    access.sessions = {
-        token: expiry for token, expiry in access.sessions.items() if expiry > now
-    }
-    access.sessions.pop(request.cookies.get(COOKIE, ""), None)
-    if len(access.sessions) >= 256:
-        raise HTTPException(503, "Staff session capacity reached")
+    old_token = request.cookies.get(access.cookie)
+    if old_token:
+        await access.store.revoke(old_token)
     token = secrets.token_urlsafe(32)
-    access.sessions[token] = now + SESSION_SECONDS
+    csrf = secrets.token_urlsafe(32)
+    await access.store.issue(token, csrf)
+    response.headers[CSRF] = csrf
     response.set_cookie(
-        COOKIE,
+        access.cookie,
         token,
-        max_age=SESSION_SECONDS,
+        max_age=ABSOLUTE,
         httponly=True,
         secure=access.secure,
         samesite="strict",
-        path="/api/v1/browser/staff",
+        path="/",
     )
 
 
-@staff.get("/session", status_code=204, dependencies=[Depends(require_session)])
-async def session() -> None:
-    pass
+@staff.get("/session", status_code=204)
+async def session(
+    response: Response, csrf: Annotated[str, Depends(require_session)]
+) -> None:
+    response.headers[CSRF] = csrf
 
 
-@staff.delete("/session", status_code=204)
+@staff.delete("/session", status_code=204, dependencies=[Depends(require_session)])
 async def logout(request: Request, response: Response, access: Browser) -> None:
-    access.sessions.pop(request.cookies.get(COOKIE, ""), None)
+    await access.store.revoke(request.cookies[access.cookie])
     response.delete_cookie(
-        COOKIE,
-        path="/api/v1/browser/staff",
+        access.cookie,
+        path="/",
         httponly=True,
         secure=access.secure,
         samesite="strict",
@@ -159,13 +160,23 @@ async def search(
 
 
 @private.get("/tickets/open")
-async def tickets(request: Request, service: Service) -> OpenTicketsResponse:
-    return await support.list_open_tickets(request, None, service)
+async def tickets(
+    request: Request,
+    service: Service,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0, le=1_000_000_000)] = 0,
+) -> OpenTicketsResponse:
+    return await support.list_open_tickets(request, None, service, limit, offset)
 
 
 @private.get("/flags")
-async def flags(request: Request, service: Service) -> SupportFlagsResponse:
-    return await support.get_flags(request, None, service)
+async def flags(
+    request: Request,
+    service: Service,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0, le=1_000_000_000)] = 0,
+) -> SupportFlagsResponse:
+    return await support.get_flags(request, None, service, limit=limit, offset=offset)
 
 
 @private.put("/tickets/{ticket_id}/draft")

@@ -84,14 +84,14 @@ test("staff requires a session, searches orders, edits and saves a draft, then s
       return new Response(null, {
         status: config.method === "GET" ? 401 : 204,
       });
-    if (url.endsWith("/flags"))
+    if (url.includes("/flags?"))
       return Response.json({
         delayed_shipment_count: 0,
         multiple_open_ticket_customer_count: 0,
         delayed_shipments: [],
         multiple_open_ticket_customers: [],
       });
-    if (url.endsWith("/tickets/open"))
+    if (url.includes("/tickets/open?"))
       return Response.json({
         total_open_tickets: 1,
         tickets: [

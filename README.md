@@ -1,14 +1,18 @@
 # Daily Brew
 
+[SQLite backup and recovery](docs/database-backup-recovery.md) · [Prompt 13 release gates](docs/prompt13-deployment-verification.md)
+
+[Production deployment and rollback](docs/production-deployment.md) · [Prompt 12 validation](docs/prompt12-production-readiness.md)
+
 ## Customer site and staff desk
 
 Run the Python setup below, then run `npm ci` in `frontend/` with Node 24. Set `DAILY_BREW_WEB_ORIGIN=http://127.0.0.1:5173` in the root `.env`, start Uvicorn on loopback port 8000 from the root, and run `npm run dev` from `frontend/`. Open [Daily Brew](http://127.0.0.1:5173/) or the [staff desk](http://127.0.0.1:5173/staff). The Vite proxy forwards browser API and readiness requests.
 
 Brew Buddy requires the existing Groq configuration. Staff sign-in exchanges the existing `SUPPORT_STAFF_API_KEY` for an eight-hour HttpOnly session cookie. Set this key in the backend environment and import the support CSVs using the instructions in [Part C](docs/part-c-order-tracking.md). Drafts are persisted in SQLite and displayed as unsent.
 
-For a production build run `npm run build` in `frontend/` before starting FastAPI. Set `DAILY_BREW_WEB_ORIGIN` to the exact public HTTPS origin, with no trailing slash. Run behind HTTPS with one application worker for this deployment. Sessions and browser rate limits live in that worker and reset on restart. Use only one of the local origins at a time. For built preview on FastAPI set the origin to `http://127.0.0.1:8000`. Leave the origin empty to disable browser API access.
+For built local preview run `npm run build` in `frontend/` before starting FastAPI, and use `http://127.0.0.1:8000` as the configured web origin. Leave the origin empty to disable browser API access. Local development can use in-memory sessions and quotas. Production requires the shared Redis configuration and an exact HTTPS origin.
 
-Frontend checks from `frontend/` are `npm run test`, `npm run lint`, `npm run format`, and `npm run build`. Backend checks use `python -m pytest -W error`, `ruff check .` and `ruff format --check .`.
+Frontend checks from `frontend/` are `npm run test`, `npm run lint`, `npm run format`, and `npm run build`. Install Chromium with `npx playwright install chromium` and run `npm run test:e2e` for the mock-backed browser suite. Backend checks use `python -m pytest -W error`, `ruff check .` and `ruff format --check .`. Set `DAILY_BREW_TEST_REDIS_URL` to an isolated Redis instance to include the multi-client integration test.
 
 Daily Brew is a Python 3.13 / FastAPI project with two domain workflows: Part B (**Brew Buddy** customer-support RAG chatbot via CLI and `POST /api/v1/chat`) and Part C (**Internal Order Tracking & Ticket Management** for support staff via CLI and protected `/api/v1/internal/*` endpoints). The FastAPI `/health` endpoint checks process liveness independently of LLM credentials. Persistence and frontend UI wait for dedicated follow-up phases.
 

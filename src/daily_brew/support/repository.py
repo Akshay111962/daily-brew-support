@@ -159,6 +159,12 @@ class SupportRepository:
             with conn:
                 conn.executescript(SCHEMA_SQL)
 
+    def check_schema(self) -> None:
+        uri = self.db_path.resolve().as_uri() + "?mode=rw"
+        with closing(sqlite3.connect(uri, uri=True, timeout=1)) as conn:
+            conn.execute("SELECT 1 FROM orders LIMIT 1").fetchone()
+            conn.execute("SELECT 1 FROM tickets LIMIT 1").fetchone()
+
     def search_orders(
         self,
         raw_query: str,
@@ -431,15 +437,24 @@ class SupportRepository:
             raise ValueError("offset cannot be negative")
 
         now_utc = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
-        cutoff_iso = format_utc_timestamp(now_utc - DELAYED_SHIPMENT_THRESHOLD)
+        cutoff = now_utc - DELAYED_SHIPMENT_THRESHOLD
+        cutoff_iso = format_utc_timestamp(cutoff)
+        comparison = "<=" if cutoff.microsecond else "<"
+        predicate = (
+            "FROM orders WHERE status = 'shipped' AND shipped_at IS NOT NULL "
+            f"AND shipped_at {comparison} ?"
+        )
 
         with closing(self._connect()) as conn:
+            conn.execute("BEGIN")
+            total = conn.execute(
+                f"SELECT COUNT(*) {predicate}", (cutoff_iso,)
+            ).fetchone()[0]
             rows = conn.execute(
                 "SELECT order_id, customer_phone, customer_name, created_at, "
                 "shipped_at, status, courier, awb, pincode, items, total "
-                "FROM orders WHERE status = 'shipped' AND shipped_at IS NOT NULL "
-                "AND shipped_at <= ? ORDER BY shipped_at ASC, order_id ASC",
-                (cutoff_iso,),
+                f"{predicate} ORDER BY shipped_at ASC, order_id ASC LIMIT ? OFFSET ?",
+                (cutoff_iso, limit, offset),
             ).fetchall()
 
         delayed_all: list[DelayedShipmentFlag] = []
@@ -447,7 +462,7 @@ class SupportRepository:
             flag = evaluate_delayed_shipment(_row_to_order(row), now_utc)
             if flag is not None:
                 delayed_all.append(flag)
-        return len(delayed_all), delayed_all[offset : offset + limit]
+        return total, delayed_all
 
     def get_multiple_open_ticket_customers(
         self,

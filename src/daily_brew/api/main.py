@@ -1,24 +1,33 @@
+import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from time import perf_counter
 from typing import Literal
+from uuid import uuid4
 
 import httpx
+from anyio import to_thread
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from redis.asyncio import Redis
+from redis.asyncio.retry import Retry
+from redis.backoff import NoBackoff
+from redis.exceptions import RedisError
 
+from daily_brew.api.access_store import DevelopmentAccessStore, RedisAccessStore
 from daily_brew.api.browser import BrowserAccess
 from daily_brew.api.browser import router as browser_router
 from daily_brew.api.routes import chat_router, internal_support_router
 from daily_brew.api.schemas import ReadinessResponse
-from daily_brew.api.services import BrewBuddyService, SlidingWindowRateLimiter
+from daily_brew.api.services import BrewBuddyService
 from daily_brew.chatbot.provider import GroqProvider
 from daily_brew.chatbot.retrieval import KnowledgeRetriever
 from daily_brew.core.config import APISettings, LLMSettings, Settings, SupportSettings
-from daily_brew.core.logging import configure_logging
+from daily_brew.core.logging import configure_logging, request_id
 from daily_brew.support.repository import SupportRepository
 from daily_brew.support.service import SupportService
 
@@ -29,8 +38,29 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger = configure_logging(settings.log_level)
     api_settings = APISettings.load()
     support_settings = SupportSettings.load()
+    if api_settings.production and not support_settings.staff_api_key:
+        raise ValueError("Production requires a staff API key")
+    redis = (
+        Redis.from_url(
+            api_settings.redis_url,
+            socket_connect_timeout=2,
+            socket_timeout=2,
+            retry=Retry(NoBackoff(), 0),
+        )
+        if api_settings.redis_url
+        else None
+    )
+    access_store = (
+        RedisAccessStore(redis, api_settings.redis_namespace)
+        if redis
+        else DevelopmentAccessStore()
+    )
+    app.state.redis = redis
+    app.state.access_store = access_store
     app.state.browser_access = (
-        BrowserAccess(api_settings.web_origin, api_settings.rate_limit_per_minute)
+        BrowserAccess(
+            api_settings.web_origin, api_settings.rate_limit_per_minute, access_store
+        )
         if api_settings.web_origin
         else None
     )
@@ -49,7 +79,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         support_repo = SupportRepository(support_settings.db_path)
         support_repo.initialize()
         support_service = SupportService(support_repo)
-    except OSError:
+    except (OSError, sqlite3.Error):
         logger.error("Internal support storage initialization failed")
 
     try:
@@ -79,9 +109,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.support_service = support_service
     app.state.chatbot_ready = chatbot_ready
     app.state.readiness_reason = readiness_reason
-    app.state.rate_limiter = SlidingWindowRateLimiter(
-        api_settings.rate_limit_per_minute
-    )
 
     logger.info("Application started")
     try:
@@ -90,6 +117,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if retriever is not None:
             retriever.close()
         await http_client.aclose()
+        if redis is not None:
+            await redis.aclose()
         logger.info("Application stopped")
 
 
@@ -100,11 +129,41 @@ app.include_router(browser_router)
 
 
 @app.middleware("http")
-async def prevent_support_caching(request: Request, call_next):
-    response = await call_next(request)
-    if request.url.path.startswith("/api/v1/browser"):
-        response.headers["Cache-Control"] = "no-store"
-    return response
+async def observe_request(request: Request, call_next):
+    identity = uuid4().hex
+    token = request_id.set(identity)
+    start = perf_counter()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        response.headers["X-Request-ID"] = identity
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+    finally:
+        logger = getattr(request.app.state, "logger", None)
+        if logger:
+            logger.info(
+                "HTTP request",
+                extra={
+                    "method": request.method,
+                    "route": getattr(request.scope.get("route"), "path", None),
+                    "status": status,
+                    "duration_ms": round((perf_counter() - start) * 1000, 2),
+                    "security_event": getattr(request.state, "security_event", None),
+                },
+            )
+        request_id.reset(token)
+
+
+@app.exception_handler(RedisError)
+async def access_store_unavailable(request: Request, exc: RedisError) -> JSONResponse:
+    request.state.security_event = "access_store_unavailable"
+    return JSONResponse(
+        status_code=503, content={"detail": "Access service unavailable"}
+    )
 
 
 @app.exception_handler(RequestValidationError)
@@ -144,6 +203,27 @@ async def health() -> dict[str, Literal["ok"]]:
 
 @app.get("/ready", response_model=ReadinessResponse, response_model_exclude_none=True)
 async def ready(request: Request) -> ReadinessResponse | JSONResponse:
+    redis = getattr(request.app.state, "redis", None)
+    if redis is not None:
+        try:
+            await redis.ping()
+        except RedisError:
+            return JSONResponse(
+                status_code=503,
+                content={"status": "not_ready", "reason": "access_unavailable"},
+            )
+    settings = getattr(request.app.state, "api_settings", None)
+    if settings and settings.production:
+        service = request.app.state.support_service
+        try:
+            if service is None:
+                raise sqlite3.OperationalError("Support unavailable")
+            await to_thread.run_sync(service.repository.check_schema)
+        except (OSError, sqlite3.Error):
+            return JSONResponse(
+                status_code=503,
+                content={"status": "not_ready", "reason": "support_unavailable"},
+            )
     if getattr(request.app.state, "chatbot_ready", False):
         return ReadinessResponse(status="ready")
     reason = getattr(request.app.state, "readiness_reason", None) or "unavailable"

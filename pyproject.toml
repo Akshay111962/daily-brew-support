@@ -3,7 +3,14 @@ name = "daily-brew"
 version = "0.1.0"
 description = "Daily Brew customer support API"
 requires-python = ">=3.13,<3.14"
-dependencies = ["fastapi", "uvicorn", "python-dotenv", "httpx", "pydantic>=2"]
+dependencies = [
+    "fastapi",
+    "uvicorn",
+    "python-dotenv",
+    "httpx",
+    "pydantic>=2",
+    "redis>=6,<8",
+]
 
 [dependency-groups]
 dev = ["pytest", "ruff"]

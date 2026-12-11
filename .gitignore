@@ -12,6 +12,9 @@ __pycache__/
 *.log
 *.sqlite*
 *.db
+*.db-*
+*.support-backup.json
+/backups/
 data/*
 !data/*.csv
 dist/
@@ -22,3 +25,5 @@ results/
 /frontend/node_modules/
 /frontend/dist/
 /frontend/.npm-cache/
+/frontend/playwright-report/
+/frontend/test-results/
