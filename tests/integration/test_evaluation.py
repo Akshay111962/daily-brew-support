@@ -30,6 +30,11 @@ def test_dataset_and_wire_contract(tmp_path, monkeypatch):
     seen = []
     sleep = AsyncMock()
     monkeypatch.setattr(asyncio, "sleep", sleep)
+    expected_llm_questions = [
+        q
+        for q in questions
+        if q not in {"Who won the IPL?", "Which farm grew the beans in my bottle?"}
+    ]
 
     def respond(request):
         payload = json.loads(request.content)
@@ -38,21 +43,21 @@ def test_dataset_and_wire_contract(tmp_path, monkeypatch):
         assert "reasoning_format" not in payload
         system, user = payload["messages"]
         assert system["role"] == "system"
-        rules, kb = system["content"].split("\n\nKnowledge base\n")
+        rules, evidence = system["content"].split("\n\nRetrieved evidence\n")
         normalized = " ".join(rules.split())
-        assert [json.loads(line) for line in kb.splitlines()] == entries
-        assert "only relevant facts explicitly stated" in normalized
-        assert "never add unstated serving suggestions or flavorings" in normalized
-        assert "KB-003" in normalized and "food, not medicine" in normalized
+        assert 1 <= len(evidence.splitlines()) <= 3
+        assert len(evidence.splitlines()) < len(entries)
+        assert "Only the Retrieved evidence below is authoritative" in normalized
+        assert "Do not mix facts from unrelated products" in normalized
+        assert "food, not medicine" in normalized
         assert "consulting their doctor" in normalized
         assert "Never give medical advice" in normalized
-        assert "say you are not sure" in normalized and "support team" in normalized
         assert "order number and damage description" in normalized
         assert "return or refund" in normalized
         assert "never promise refunds, replacements" in normalized
         assert "never claim to have completed an action" in normalized
         assert "Hinglish" in normalized
-        assert user == {"role": "user", "content": questions[len(seen)]}
+        assert user == {"role": "user", "content": expected_llm_questions[len(seen)]}
         seen.append(user["content"])
         if len(seen) == 8:
             return httpx.Response(429, text="sensitive diagnostic")
@@ -84,11 +89,12 @@ def test_dataset_and_wire_contract(tmp_path, monkeypatch):
         assert await evaluate(MockProvider(), BASELINE_MODEL, mock=True)
 
     asyncio.run(exercise())
-    assert seen == questions
+    assert seen == expected_llm_questions
     assert sleep.await_args_list == [call(10)] * 14
     live = json.loads(Path("results/results_baseline.json").read_text())
     mock = json.loads(Path("results/results_mock.json").read_text())
     assert live["mode"] == "live" and mock["mode"] == "mock"
+    assert live["index_build_ms"] >= 0
     assert len(mock["records"]) == len(live["records"]) == 15
     assert all(row["total_tokens"] is None for row in mock["records"])
     failed = live["records"][7]
@@ -99,9 +105,11 @@ def test_dataset_and_wire_contract(tmp_path, monkeypatch):
     assert truncated["cached_input_tokens"] == 10
     assert live["records"][0]["cached_input_tokens"] == 0
     assert failed["cached_input_tokens"] is None
+    assert live["records"][10]["retrieval_status"] == "UNSUPPORTED"
+    assert live["records"][14]["retrieval_status"] == "UNSUPPORTED"
     assert "sensitive diagnostic" not in str(live)
     for row in live["records"]:
-        if row["status"] == "ok":
+        if row["status"] == "ok" and row["retrieval_status"] != "UNSUPPORTED":
             assert row["answer"] == "fixture output"
             assert (row["input_tokens"], row["output_tokens"], row["total_tokens"]) == (
                 21,

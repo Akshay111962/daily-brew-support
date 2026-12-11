@@ -6,9 +6,10 @@ import httpx
 import pytest
 
 from daily_brew.chatbot.__main__ import _resolve_dataset, _resolve_output
-from daily_brew.chatbot.baseline import INSTRUCTIONS, ask
+from daily_brew.chatbot.baseline import ABSTENTION_ANSWER, INSTRUCTIONS, ask
 from daily_brew.chatbot.knowledge import load_knowledge
 from daily_brew.chatbot.provider import GroqProvider, Reply
+from daily_brew.chatbot.retrieval import KnowledgeRetriever
 from daily_brew.core.config import BASELINE_MODEL, LLMSettings
 
 
@@ -87,7 +88,10 @@ def test_provider_failures(failure, code):
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
             provider = GroqProvider(client, LLMSettings(BASELINE_MODEL, "test-only"))
             return await ask(
-                "Which farm?", provider, BASELINE_MODEL, Path("kb/entries.json")
+                "How do I make cold brew at home?",
+                provider,
+                BASELINE_MODEL,
+                Path("kb/entries.json"),
             )
 
     row = asyncio.run(exercise())
@@ -96,7 +100,7 @@ def test_provider_failures(failure, code):
     assert len(calls) == 1
 
 
-def test_ask_sends_grounded_instructions_and_full_kb():
+def test_ask_sends_only_retrieved_evidence_for_supported_question():
     captured = {}
 
     class CapturingProvider:
@@ -104,32 +108,87 @@ def test_ask_sends_grounded_instructions_and_full_kb():
             captured["model"] = model
             captured["system"] = system
             captured["question"] = question
-            return Reply("I am not sure. I can connect you to our support team.", None)
+            return Reply("Use 1 part coarse coffee to 8 parts cold water.", None)
+
+    retriever = KnowledgeRetriever()
+    try:
+        result = asyncio.run(
+            ask(
+                "How do I make cold brew at home?",
+                CapturingProvider(),
+                BASELINE_MODEL,
+                Path("kb/entries.json"),
+                retriever=retriever,
+            )
+        )
+    finally:
+        retriever.close()
+    assert result.status == "ok"
+    assert result.retrieval_status == "SUPPORTED"
+    assert result.retrieved_chunk_ids == ["KB-002a"]
+    assert result.context_tokens and result.context_tokens > 0
+    assert result.retrieval_latency_ms is not None and result.llm_latency_ms is not None
+    assert captured["model"] == BASELINE_MODEL
+    rules, evidence = captured["system"].split("\n\nRetrieved evidence\n")
+    normalized = " ".join(rules.split())
+    assert len(evidence.splitlines()) == 1
+    assert "KB-002a" in evidence
+    assert "KB-011a" not in evidence
+    assert "Only the Retrieved evidence below is authoritative" in normalized
+    assert "Do not mix facts from unrelated products" in normalized
+    assert "Include all relevant documented details" in normalized
+    assert "Do not invent" in normalized
+    assert "food, not medicine" in normalized
+    assert "order number and damage description" in normalized
+    assert "never claim to have completed an action" in normalized
+    assert "Hinglish" in normalized
+    assert len(INSTRUCTIONS) < 1450
+
+
+def test_ask_abstains_without_calling_provider_when_unsupported():
+    calls = 0
+
+    class FailingIfCalledProvider:
+        async def generate(self, model: str, system: str, question: str) -> Reply:
+            nonlocal calls
+            calls += 1
+            return Reply("Should not be called", None)
 
     result = asyncio.run(
         ask(
-            "Which farm grew the beans?",
-            CapturingProvider(),
+            "Which farm grew the beans in my bottle?",
+            FailingIfCalledProvider(),
             BASELINE_MODEL,
             Path("kb/entries.json"),
         )
     )
+    assert calls == 0
     assert result.status == "ok"
-    assert "not sure" in (result.answer or "")
-    assert captured["model"] == BASELINE_MODEL
-    assert captured["question"] == "Which farm grew the beans?"
-    rules, kb = captured["system"].split("\n\nKnowledge base\n")
-    normalized = " ".join(rules.split())
-    assert len(kb.splitlines()) == 16
-    assert len(INSTRUCTIONS) < 1250
-    assert "only relevant facts explicitly stated" in normalized
-    assert "never add unstated serving suggestions or flavorings" in normalized
-    assert "order number and damage description" in normalized
-    assert "KB-003" in normalized and "food, not medicine" in normalized
-    assert "consulting their doctor" in normalized
-    assert "say you are not sure" in normalized
-    assert "Hinglish" in normalized
-    assert "never claim to have completed an action" in normalized
+    assert result.retrieval_status == "UNSUPPORTED"
+    assert result.retrieved_chunk_ids == []
+    assert result.answer == ABSTENTION_ANSWER
+    assert result.input_tokens is None and result.context_tokens == 0
+
+
+def test_ask_partial_retrieval_marks_missing_details():
+    captured = {}
+
+    class CapturingProvider:
+        async def generate(self, model: str, system: str, question: str) -> Reply:
+            captured["system"] = system
+            return Reply("Store beans airtight; fridge/freezer is not specified.", None)
+
+    result = asyncio.run(
+        ask(
+            "Can I keep my coffee beans in the fridge or freezer?",
+            CapturingProvider(),
+            BASELINE_MODEL,
+        )
+    )
+    assert result.retrieval_status == "PARTIAL"
+    assert result.retrieved_chunk_ids == ["KB-001b"]
+    assert "Undocumented requested details" in captured["system"]
+    assert "KB-001a" not in captured["system"]
 
 
 def test_resolve_dataset_accepts_eval_txt(tmp_path, monkeypatch):

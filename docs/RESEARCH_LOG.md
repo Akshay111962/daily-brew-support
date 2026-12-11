@@ -1,5 +1,21 @@
 # Engineering research
 
+## Grounded RAG retrieval, hybrid ranking, and corrective gating — 11 December 2026
+
+Evaluated sparse retrieval, rank fusion, corrective retrieval, and self-reflection literature before replacing Brew Buddy's full-KB prompt with a retrieval pipeline:
+
+- **Sources**: [SQLite FTS5](https://www.sqlite.org/fts5.html), [Reciprocal Rank Fusion (Cormack et al., 2009)](https://research.google/pubs/reciprocal-rank-fusion-outperforms-condorcet-and-individual-rank-learning-methods/), [CRAG paper (arXiv:2401.15884)](https://arxiv.org/abs/2401.15884), [CRAG in Findings of AACL 2026](https://aclanthology.org/2026.findings-aacl.151/), [Self-RAG paper (arXiv:2310.11511)](https://arxiv.org/abs/2310.11511).
+- **Runtime verification**: Verified Python 3.13's bundled SQLite `3.49.1` supports `FTS5` with `porter unicode61` tokenization and `bm25()` scoring. Also implemented an identical-interface standard-library Okapi BM25 fallback (`k1=1.5`, `b=0.75`) so retrieval works without FTS5 and can be tested deterministically.
+- **Findings and architecture choices**:
+  - **SQLite FTS5 + BM25 + atomic chunks**: FTS5 (`porter unicode61`) handles English stemming and fast in-memory lexical scoring with zero extra dependencies. Splitting multi-fact entries (`KB-001`, `KB-004`, `KB-005`) into 19 verbatim, parent-validated chunks prevents cross-product leakage (e.g., coffee beans vs cold brew bottle storage or instant coffee moisture).
+  - **Hybrid RRF ($k=60$) + metadata filtering**: Combining original-query BM25, Hinglish-normalized BM25, and structured entity/intent ranking via $\text{RRF}(d) = \sum 1/(60 + \text{rank}(d))$ avoids brittle score scaling across rankers while product-scope metadata filters block unrelated product entries.
+  - **CRAG-inspired retrieval evaluator**: Adapts CRAG's three-way gating (`Correct` / `Ambiguous` / `Incorrect` → `SUPPORTED` / `PARTIAL` / `UNSUPPORTED`) to a closed-world support KB: a weak first pass triggers one controlled alias-expanded corrective retry; `PARTIAL` passes documented facts plus explicit missing-detail boundaries; `UNSUPPORTED` abstains deterministically with a support offer instead of using external web search (which would invent Daily Brew policies).
+  - **Self-RAG (roadmap only)**: Full Self-RAG relies on model-trained reflection tokens (`Retrieve`, `IsRelevant`, `IsSupported`, `IsUseful`) not trained into `openai/gpt-oss-20b`; documented a future deterministic-vs-LLM post-generation verification roadmap without claiming full Self-RAG parity.
+- **Rejected alternatives**:
+  - *External vector database or dense embedding service*: unnecessary operational complexity and latency/cost overhead for 16 KB entries (19 atomic chunks).
+  - *LLM-based query rewriting on every turn*: adds an extra Groq round-trip per question; deterministic English/Hinglish normalization is sub-millisecond and auditable.
+  - *Web search fallback for CRAG `UNSUPPORTED`*: violates closed-world grounding for Daily Brew product and order policies.
+
 ## Prompt compression and holdout evaluation — 11 December 2026
 
 Reviewed current official Groq and OpenAI guidance before tightening Brew Buddy's instructions and adding an unseen holdout benchmark:

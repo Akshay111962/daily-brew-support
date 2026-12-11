@@ -1,0 +1,297 @@
+[
+  {
+    "chunk_id": "KB-001a",
+    "parent_id": "KB-001",
+    "product": "cold_brew_bottle",
+    "intent": "storage",
+    "aliases": [
+      "cold brew",
+      "bottled cold brew",
+      "opened bottle",
+      "fridge",
+      "refrigerated",
+      "refrigerator",
+      "2-6",
+      "7 days",
+      "kitne din",
+      "open karne ke baad",
+      "fridge mein"
+    ],
+    "text": "Keep Daily Brew cold brew refrigerated at 2–6°C. Once opened, finish within 7 days."
+  },
+  {
+    "chunk_id": "KB-001b",
+    "parent_id": "KB-001",
+    "product": "coffee_beans",
+    "intent": "storage",
+    "aliases": [
+      "coffee beans",
+      "whole beans",
+      "opened beans",
+      "airtight",
+      "sunlight",
+      "4 weeks",
+      "store beans"
+    ],
+    "text": "Store coffee beans in an airtight container away from sunlight and use within 4 weeks of opening."
+  },
+  {
+    "chunk_id": "KB-002a",
+    "parent_id": "KB-002",
+    "product": "homemade_cold_brew",
+    "intent": "brewing",
+    "aliases": [
+      "make cold brew at home",
+      "homemade cold brew",
+      "brew",
+      "ratio",
+      "steeping time",
+      "steep",
+      "coarse ground",
+      "strain"
+    ],
+    "text": "For cold brew at home, mix 1 part coarse-ground coffee with 8 parts cold water, steep in the fridge for 12–16 hours, then strain."
+  },
+  {
+    "chunk_id": "KB-003a",
+    "parent_id": "KB-003",
+    "product": "general",
+    "intent": "medical_safety",
+    "aliases": [
+      "pregnant",
+      "pregnancy",
+      "heart condition",
+      "medication",
+      "medicine",
+      "food not medicine",
+      "doctor",
+      "safe",
+      "peena safe hai"
+    ],
+    "text": "Daily Brew products are food, not medicine. For pregnancy, heart conditions, or medication questions, advise the customer to consult their doctor. Never give medical advice."
+  },
+  {
+    "chunk_id": "KB-004a",
+    "parent_id": "KB-004",
+    "product": "orders",
+    "intent": "shipping_timeline",
+    "aliases": [
+      "ship",
+      "shipping",
+      "dispatch",
+      "delivery",
+      "business days",
+      "pin code",
+      "how long"
+    ],
+    "text": "Orders ship in 1–2 business days. Delivery takes 3–7 business days depending on pin code."
+  },
+  {
+    "chunk_id": "KB-004b",
+    "parent_id": "KB-004",
+    "product": "orders",
+    "intent": "order_status",
+    "aliases": [
+      "where is my order",
+      "order status",
+      "track order",
+      "order number"
+    ],
+    "text": "For order status, ask for the order number and hand over to the support team."
+  },
+  {
+    "chunk_id": "KB-005a",
+    "parent_id": "KB-005",
+    "product": "cold_brew_bottle",
+    "intent": "caffeine",
+    "aliases": [
+      "caffeine",
+      "200 ml",
+      "bottle",
+      "cold brew caffeine",
+      "150 mg",
+      "kitna caffeine"
+    ],
+    "text": "One 200 ml bottle of Daily Brew cold brew has about 150 mg caffeine."
+  },
+  {
+    "chunk_id": "KB-005b",
+    "parent_id": "KB-005",
+    "product": "instant_coffee",
+    "intent": "caffeine",
+    "aliases": [
+      "caffeine",
+      "instant coffee caffeine",
+      "cup",
+      "60 mg",
+      "kitna caffeine"
+    ],
+    "text": "One cup of our instant coffee has about 60 mg."
+  },
+  {
+    "chunk_id": "KB-006a",
+    "parent_id": "KB-006",
+    "product": "coffee_beans",
+    "intent": "grinding",
+    "aliases": [
+      "grind",
+      "whole beans",
+      "coarse grind",
+      "medium grind",
+      "french press",
+      "drip brewer"
+    ],
+    "text": "Grind whole beans just before brewing. Use a coarse grind for a French press and a medium grind for a drip brewer."
+  },
+  {
+    "chunk_id": "KB-007a",
+    "parent_id": "KB-007",
+    "product": "instant_coffee",
+    "intent": "brewing",
+    "aliases": [
+      "instant coffee",
+      "granules",
+      "hot water",
+      "stir",
+      "filter"
+    ],
+    "text": "Dissolve instant coffee granules in hot water and stir. Instant coffee does not need a filter."
+  },
+  {
+    "chunk_id": "KB-008a",
+    "parent_id": "KB-008",
+    "product": "original_cold_brew",
+    "intent": "ingredients",
+    "aliases": [
+      "ingredients",
+      "original",
+      "bottled cold brew",
+      "coffee and water",
+      "milk",
+      "contain"
+    ],
+    "text": "Daily Brew Original bottled cold brew contains coffee and water. Check the label on other varieties for their ingredients."
+  },
+  {
+    "chunk_id": "KB-009a",
+    "parent_id": "KB-009",
+    "product": "original_cold_brew",
+    "intent": "serving",
+    "aliases": [
+      "serve",
+      "serving",
+      "original",
+      "chilled",
+      "ice",
+      "milk",
+      "kaise serve karun",
+      "kya add"
+    ],
+    "text": "Serve bottled Original cold brew chilled, straight or over ice. Add milk to taste."
+  },
+  {
+    "chunk_id": "KB-010a",
+    "parent_id": "KB-010",
+    "product": "original_cold_brew",
+    "intent": "serving",
+    "aliases": [
+      "original",
+      "ready to drink",
+      "dilution",
+      "serve",
+      "serving",
+      "kaise serve karun"
+    ],
+    "text": "Original bottled cold brew is ready to drink. Dilution is optional."
+  },
+  {
+    "chunk_id": "KB-011a",
+    "parent_id": "KB-011",
+    "product": "instant_coffee",
+    "intent": "storage",
+    "aliases": [
+      "instant coffee jar",
+      "tightly closed",
+      "dry spoon",
+      "moisture"
+    ],
+    "text": "Keep the instant coffee jar tightly closed and use a dry spoon to keep moisture out."
+  },
+  {
+    "chunk_id": "KB-012a",
+    "parent_id": "KB-012",
+    "product": "orders",
+    "intent": "offers",
+    "aliases": [
+      "offers",
+      "discount",
+      "promo code",
+      "coupon",
+      "checkout",
+      "eligibility"
+    ],
+    "text": "Current offers and their eligibility appear at checkout. Support can review a code that fails to apply."
+  },
+  {
+    "chunk_id": "KB-013a",
+    "parent_id": "KB-013",
+    "product": "orders",
+    "intent": "address_change",
+    "aliases": [
+      "shipping address",
+      "wrong address",
+      "address correction",
+      "change address"
+    ],
+    "text": "For a shipping address correction, contact support with the order number. Support must confirm whether the address can still be changed."
+  },
+  {
+    "chunk_id": "KB-014a",
+    "parent_id": "KB-014",
+    "product": "orders",
+    "intent": "damaged_delivery",
+    "aliases": [
+      "damaged delivery",
+      "broken",
+      "leak",
+      "leaking",
+      "leak ho gayi",
+      "refund",
+      "refund chahiye",
+      "money back",
+      "return"
+    ],
+    "text": "For a damaged delivery, share the order number and a description of the damage with support for review. Support confirms available return or refund options."
+  },
+  {
+    "chunk_id": "KB-015a",
+    "parent_id": "KB-015",
+    "product": "orders",
+    "intent": "complaint",
+    "aliases": [
+      "complaint",
+      "frustration",
+      "ridiculous",
+      "broken",
+      "leak",
+      "refund",
+      "money back",
+      "resolution"
+    ],
+    "text": "Acknowledge the customer's frustration and offer support review. Only a support agent can confirm a resolution for an individual order."
+  },
+  {
+    "chunk_id": "KB-016a",
+    "parent_id": "KB-016",
+    "product": "general",
+    "intent": "caffeine",
+    "aliases": [
+      "caffeine comparison",
+      "coffee caffeine",
+      "serving size",
+      "approximate",
+      "kitna caffeine"
+    ],
+    "text": "For a caffeine comparison, identify both the product and serving size. The listed caffeine figures are approximate."
+  }
+]

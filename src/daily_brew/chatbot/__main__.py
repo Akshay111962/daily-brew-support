@@ -10,6 +10,7 @@ import httpx
 
 from daily_brew.chatbot.baseline import ask
 from daily_brew.chatbot.provider import GroqProvider, MockProvider, Provider
+from daily_brew.chatbot.retrieval import KnowledgeRetriever
 from daily_brew.core.config import BASELINE_MODEL, LLMSettings
 
 FROZEN_OUTPUTS = frozenset({"results_baseline.json", "results_prompt4.json"})
@@ -65,19 +66,30 @@ async def evaluate(
         )
         raise ValueError(message)
     resolved_output.parent.mkdir(parents=True, exist_ok=True)
+    retriever = KnowledgeRetriever()
     start = perf_counter()
     records = []
-    for question in questions:
-        if records and not mock:
-            await asyncio.sleep(10)
-        records.append(asdict(await ask(question, provider, model)))
+    try:
+        for question in questions:
+            if records and not mock:
+                await asyncio.sleep(10)
+            records.append(
+                asdict(await ask(question, provider, model, retriever=retriever))
+            )
+    finally:
+        retriever.close()
     duration = perf_counter() - start
     mode = "mock" if mock else "live"
     with NamedTemporaryFile(
         mode="w", encoding="utf-8", dir=resolved_output.parent, delete=False
     ) as stream:
         json.dump(
-            {"mode": mode, "wall_seconds": duration, "records": records},
+            {
+                "mode": mode,
+                "wall_seconds": duration,
+                "index_build_ms": retriever.index_build_ms,
+                "records": records,
+            },
             stream,
             indent=2,
             ensure_ascii=False,
