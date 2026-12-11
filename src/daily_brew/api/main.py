@@ -1,11 +1,17 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Literal
 
 import httpx
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
+from daily_brew.api.browser import BrowserAccess
+from daily_brew.api.browser import router as browser_router
 from daily_brew.api.routes import chat_router, internal_support_router
 from daily_brew.api.schemas import ReadinessResponse
 from daily_brew.api.services import BrewBuddyService, SlidingWindowRateLimiter
@@ -23,6 +29,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger = configure_logging(settings.log_level)
     api_settings = APISettings.load()
     support_settings = SupportSettings.load()
+    app.state.browser_access = (
+        BrowserAccess(api_settings.web_origin, api_settings.rate_limit_per_minute)
+        if api_settings.web_origin
+        else None
+    )
     http_client = httpx.AsyncClient(
         trust_env=False,
         limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
@@ -85,6 +96,45 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="Daily Brew", lifespan=lifespan)
 app.include_router(chat_router)
 app.include_router(internal_support_router)
+app.include_router(browser_router)
+
+
+@app.middleware("http")
+async def prevent_support_caching(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/v1/browser"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.exception_handler(RequestValidationError)
+async def validate_request(request: Request, exc: RequestValidationError):
+    if request.url.path.startswith("/api/v1/browser"):
+        return JSONResponse(status_code=422, content={"detail": "Invalid submission"})
+    return await request_validation_exception_handler(request, exc)
+
+
+_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
+if (_DIST / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=_DIST / "assets"), name="assets")
+
+
+@app.get("/", include_in_schema=False)
+@app.get("/staff", include_in_schema=False)
+async def frontend() -> FileResponse:
+    index = _DIST / "index.html"
+    if not index.is_file():
+        raise HTTPException(404, "Frontend build is unavailable")
+    return FileResponse(
+        index,
+        headers={
+            "Cache-Control": "no-cache",
+            "Content-Security-Policy": (
+                "default-src 'self'; base-uri 'none'; object-src 'none'; "
+                "frame-ancestors 'none'; form-action 'self'"
+            ),
+        },
+    )
 
 
 @app.get("/health")
