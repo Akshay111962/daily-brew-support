@@ -1,5 +1,20 @@
 # Engineering research
 
+## Prompt compression and holdout evaluation — 11 December 2026
+
+Reviewed current official Groq and OpenAI guidance before tightening Brew Buddy's instructions and adding an unseen holdout benchmark:
+
+- **Sources**: [Groq prompting](https://console.groq.com/docs/prompting), [Groq reasoning](https://console.groq.com/docs/reasoning), [Groq GPT-OSS 20B model card](https://console.groq.com/docs/model/openai/gpt-oss-20b), [Groq structured outputs](https://console.groq.com/docs/structured-outputs), [OpenAI evaluation best practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices).
+- **Pricing verification**: Checked Groq's official `openai/gpt-oss-20b` model card and catalog on 11 December 2026. Current published list rates remain **$0.17** per 1M uncached input tokens, **$0.09** per 1M cached input tokens, and **$0.36** per 1M output tokens (131,072 context window; 65,536 max completion tokens). Actual billing depends on account plan and provider-side cache hits, which are only partially reported (`prompt_tokens_details.cached_tokens`).
+- **Findings**:
+  - Groq recommends concise system prompts that lead with hard constraints, keep static instruction/KB prefixes stable for prefix caching, and avoid verbose repetition.
+  - Groq's reasoning documentation keeps `include_reasoning: false` as a separate API parameter so prompt changes remain isolated from reasoning-effort settings.
+  - Groq's structured-outputs (`response_format: {"type": "json_schema", "strict": true}`) constrains JSON schemas via constrained decoding; it is suited to future typed integrations rather than changing Brew Buddy's plain-text support chat baseline, and would confound a prompt-only comparison.
+  - OpenAI's evaluation best practices warn against tuning solely on a small static dataset and recommend pairing frozen regression cases with unseen holdout inputs (including adversarial and paraphrase cases) graded by humans or human-calibrated rubrics.
+- **Decisions and rejected alternatives**:
+  - *Selected*: Compress `INSTRUCTIONS` in `src/daily_brew/chatbot/baseline.py` by removing redundant phrasing while adding an explicit guard against undocumented serving options/flavorings (targeting Q06 and H03) and partial missing-detail abstention (targeting H04). Add a 10-question unseen holdout set (`eval/holdout_questions.txt` / `eval/holdout_expected.md`) and a combined 25-question dataset (`eval/questions_prompt5.txt`) via `--dataset` under `eval/`, while blocking overwrites of frozen baseline/Prompt 4 outputs.
+  - *Rejected*: Switching to `json_schema` structured outputs (changes response contract and confounds prompt-only comparison), adding few-shot examples (increases input tokens and risks teaching answers), or using an LLM judge as final grading authority (introduces unvalidated grading drift).
+
 ## Grounded support answers — 11 December 2026
 
 Reviewed official guidance for Groq `openai/gpt-oss-20b` prompting, knowledge grounding, instruction hierarchy, context delimitation, and evaluation before revising Brew Buddy's instructions.

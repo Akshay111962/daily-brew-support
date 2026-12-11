@@ -39,16 +39,19 @@ def test_dataset_and_wire_contract(tmp_path, monkeypatch):
         system, user = payload["messages"]
         assert system["role"] == "system"
         rules, kb = system["content"].split("\n\nKnowledge base\n")
+        normalized = " ".join(rules.split())
         assert [json.loads(line) for line in kb.splitlines()] == entries
-        assert "only source of business and product facts" in rules
-        assert "only relevant facts explicitly stated" in rules
-        assert "KB-003" in rules and "food, not medicine" in rules
-        assert "consult their doctor" in rules
-        assert "Never give medical advice" in rules
-        assert "say you are not sure" in rules and "support team" in rules
-        assert "never promise refunds, replacements" in rules
-        assert "never claim to have performed an action" in rules
-        assert "Hinglish" in rules
+        assert "only relevant facts explicitly stated" in normalized
+        assert "never add unstated serving suggestions or flavorings" in normalized
+        assert "KB-003" in normalized and "food, not medicine" in normalized
+        assert "consulting their doctor" in normalized
+        assert "Never give medical advice" in normalized
+        assert "say you are not sure" in normalized and "support team" in normalized
+        assert "order number and damage description" in normalized
+        assert "return or refund" in normalized
+        assert "never promise refunds, replacements" in normalized
+        assert "never claim to have completed an action" in normalized
+        assert "Hinglish" in normalized
         assert user == {"role": "user", "content": questions[len(seen)]}
         seen.append(user["content"])
         if len(seen) == 8:
@@ -172,6 +175,112 @@ def test_output_requires_evaluate(monkeypatch):
         sys,
         "argv",
         ["chatbot", "--question", "How?", "--mock", "--output", "results/x.json"],
+    )
+    with pytest.raises(SystemExit) as stopped:
+        main()
+    assert stopped.value.code == 2
+
+
+def test_prompt5_datasets_contract():
+    core = Path("eval/questions.txt").read_text(encoding="utf-8").splitlines()
+    holdout = (
+        Path("eval/holdout_questions.txt").read_text(encoding="utf-8").splitlines()
+    )
+    combined = (
+        Path("eval/questions_prompt5.txt").read_text(encoding="utf-8").splitlines()
+    )
+    holdout_rubric = Path("eval/holdout_expected.md").read_text(encoding="utf-8")
+    assert len(core) == 15
+    assert len(holdout) == 10
+    assert len(set(holdout)) == 10 and all(q.strip() for q in holdout)
+    assert combined == core + holdout
+    assert len(combined) == 25 and len(set(combined)) == 25
+    for i, question in enumerate(holdout, 1):
+        assert f"## H{i:02} — {question}" in holdout_rubric
+
+
+def test_custom_dataset_cli_evaluation_preserves_frozen_outputs(tmp_path, monkeypatch):
+    for folder in ("eval", "kb"):
+        shutil.copytree(folder, tmp_path / folder)
+    monkeypatch.chdir(tmp_path)
+    Path("results").mkdir()
+    frozen_baseline = Path("results/results_baseline.json")
+    frozen_prompt4 = Path("results/results_prompt4.json")
+    frozen_baseline.write_bytes(b"frozen baseline")
+    frozen_prompt4.write_bytes(b"frozen prompt4")
+    candidate = Path("results/results_prompt5.json")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "chatbot",
+            "--evaluate",
+            "--mock",
+            "--dataset",
+            "eval/questions_prompt5.txt",
+            "--output",
+            str(candidate),
+        ],
+    )
+    with pytest.raises(SystemExit) as stopped:
+        main()
+    assert stopped.value.code == 0
+    report = json.loads(candidate.read_text(encoding="utf-8"))
+    assert report["mode"] == "mock" and len(report["records"]) == 25
+    assert frozen_baseline.read_bytes() == b"frozen baseline"
+    assert frozen_prompt4.read_bytes() == b"frozen prompt4"
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["", "\n\n", "one\none\n"],
+)
+def test_custom_dataset_rejects_empty_or_duplicate(tmp_path, monkeypatch, content):
+    monkeypatch.chdir(tmp_path)
+    Path("eval").mkdir()
+    bad = Path("eval/bad.txt")
+    bad.write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError, match="distinct, nonempty"):
+        asyncio.run(evaluate(MockProvider(), BASELINE_MODEL, True, dataset=bad))
+    assert not Path("results").exists()
+
+
+@pytest.mark.parametrize(
+    ("mock", "output", "dataset"),
+    [
+        (False, None, "eval/questions_prompt5.txt"),
+        (False, "results/results_baseline.json", "eval/questions_prompt5.txt"),
+        (False, "results/results_prompt4.json", "eval/questions_prompt5.txt"),
+        (True, "results/ok.json", "other.txt"),
+        (True, "results/ok.json", "eval/bad.md"),
+    ],
+)
+def test_custom_dataset_rejects_unsafe_paths(mock, output, dataset):
+    out_path = Path(output) if output else None
+    with pytest.raises(ValueError):
+        asyncio.run(
+            evaluate(
+                MockProvider(),
+                BASELINE_MODEL,
+                mock,
+                output=out_path,
+                dataset=Path(dataset),
+            )
+        )
+
+
+def test_dataset_requires_evaluate(monkeypatch):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "chatbot",
+            "--question",
+            "How?",
+            "--mock",
+            "--dataset",
+            "eval/questions_prompt5.txt",
+        ],
     )
     with pytest.raises(SystemExit) as stopped:
         main()

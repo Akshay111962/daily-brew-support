@@ -5,7 +5,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from daily_brew.chatbot.baseline import ask
+from daily_brew.chatbot.__main__ import _resolve_dataset, _resolve_output
+from daily_brew.chatbot.baseline import INSTRUCTIONS, ask
 from daily_brew.chatbot.knowledge import load_knowledge
 from daily_brew.chatbot.provider import GroqProvider, Reply
 from daily_brew.core.config import BASELINE_MODEL, LLMSettings
@@ -118,6 +119,52 @@ def test_ask_sends_grounded_instructions_and_full_kb():
     assert captured["model"] == BASELINE_MODEL
     assert captured["question"] == "Which farm grew the beans?"
     rules, kb = captured["system"].split("\n\nKnowledge base\n")
+    normalized = " ".join(rules.split())
     assert len(kb.splitlines()) == 16
-    assert "KB-003" in rules
-    assert "never claim to have performed an action" in rules
+    assert len(INSTRUCTIONS) < 1250
+    assert "only relevant facts explicitly stated" in normalized
+    assert "never add unstated serving suggestions or flavorings" in normalized
+    assert "order number and damage description" in normalized
+    assert "KB-003" in normalized and "food, not medicine" in normalized
+    assert "consulting their doctor" in normalized
+    assert "say you are not sure" in normalized
+    assert "Hinglish" in normalized
+    assert "never claim to have completed an action" in normalized
+
+
+def test_resolve_dataset_accepts_eval_txt(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    Path("eval").mkdir()
+    target = Path("eval/questions_prompt5.txt")
+    target.write_text("Q1?\n", encoding="utf-8")
+    assert _resolve_dataset(None) == Path("eval/questions.txt")
+    assert _resolve_dataset(target) == target.resolve()
+
+
+@pytest.mark.parametrize("bad", ["questions.txt", "eval/rubric.md", "../outside.txt"])
+def test_resolve_dataset_rejects_outside_eval_or_non_txt(tmp_path, monkeypatch, bad):
+    monkeypatch.chdir(tmp_path)
+    Path("eval").mkdir()
+    with pytest.raises(ValueError, match="--dataset"):
+        _resolve_dataset(Path(bad))
+
+
+def test_resolve_output_protects_frozen_evidence(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    Path("results").mkdir()
+    assert _resolve_output(None, mock=False, custom_dataset=False) == Path(
+        "results/results_baseline.json"
+    )
+    assert _resolve_output(None, mock=True, custom_dataset=True) == Path(
+        "results/results_mock.json"
+    )
+    with pytest.raises(ValueError, match="--output"):
+        _resolve_output(None, mock=False, custom_dataset=True)
+    with pytest.raises(ValueError, match="frozen"):
+        _resolve_output(
+            Path("results/results_baseline.json"), mock=False, custom_dataset=True
+        )
+    with pytest.raises(ValueError, match="frozen"):
+        _resolve_output(
+            Path("results/results_prompt4.json"), mock=False, custom_dataset=True
+        )
