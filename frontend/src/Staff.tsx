@@ -238,6 +238,46 @@ function TicketCard({
   );
 }
 
+function Pager({
+  label,
+  page,
+  size,
+  total,
+  busy,
+  go,
+}: {
+  label: string;
+  page: number;
+  size: number;
+  total: number;
+  busy: boolean;
+  go: (page: number) => void;
+}) {
+  const pages = Math.max(1, Math.ceil(total / size));
+  if (!total && page === 0) return null;
+  return (
+    <nav aria-label={label} className="pager">
+      <button
+        type="button"
+        disabled={busy || page === 0}
+        onClick={() => go(page - 1)}
+      >
+        Previous
+      </button>
+      <span>
+        Page {page + 1} of {pages} · {total} records
+      </span>
+      <button
+        type="button"
+        disabled={busy || page + 1 >= pages}
+        onClick={() => go(page + 1)}
+      >
+        Next
+      </button>
+    </nav>
+  );
+}
+
 function Dashboard({ onExpired }: { onExpired: () => void }) {
   const [queue, setQueue] = useState<Queue>();
   const [flags, setFlags] = useState<Flags>();
@@ -246,41 +286,64 @@ function Dashboard({ onExpired }: { onExpired: () => void }) {
   const [searchFailure, setSearchFailure] = useState("");
   const [searching, setSearching] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [size, setSize] = useState(25);
+  const [queuePage, setQueuePage] = useState(0);
+  const [flagsPage, setFlagsPage] = useState(0);
+  const [orderPage, setOrderPage] = useState(0);
+  const [query, setQuery] = useState("");
+  const [pending, setPending] = useState(true);
   useEffect(() => {
     const controller = new AbortController();
+    const params = (page: number) => `?limit=${size}&offset=${page * size}`;
     Promise.all([
-      api<Queue>(prefix + "/tickets/open", "GET", undefined, controller.signal),
-      api<Flags>(prefix + "/flags", "GET", undefined, controller.signal),
+      api<Queue>(
+        prefix + "/tickets/open" + params(queuePage),
+        "GET",
+        undefined,
+        controller.signal,
+      ),
+      api<Flags>(
+        prefix + "/flags" + params(flagsPage),
+        "GET",
+        undefined,
+        controller.signal,
+      ),
     ]).then(
       ([q, f]) => {
         setQueue(q);
         setFlags(f);
+        setPending(false);
       },
       (error) => {
-        if (!controller.signal.aborted) setError(message(error));
+        if (!controller.signal.aborted) {
+          if (error instanceof ApiError && error.status === 401) onExpired();
+          setError(message(error));
+          setPending(false);
+        }
       },
     );
     return () => controller.abort();
-  }, [refresh]);
+  }, [refresh, queuePage, flagsPage, size, onExpired]);
 
   function report(error: unknown) {
     if (error instanceof ApiError && error.status === 401) onExpired();
     return message(error);
   }
 
-  async function search(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const query = String(
-      new FormData(event.currentTarget).get("query") ?? "",
-    ).trim();
+  async function search(query: string, page: number, pageSize = size) {
     if (!query) return;
     setSearching(true);
-    setOrders(undefined);
     setSearchFailure("");
     try {
       setOrders(
-        await api<SearchResult>(prefix + "/orders/search", "POST", { query }),
+        await api<SearchResult>(prefix + "/orders/search", "POST", {
+          query,
+          limit: pageSize,
+          offset: page * pageSize,
+        }),
       );
+      setQuery(query);
+      setOrderPage(page);
     } catch (error) {
       setSearchFailure(report(error));
     } finally {
@@ -298,6 +361,7 @@ function Dashboard({ onExpired }: { onExpired: () => void }) {
           <button
             onClick={() => {
               setError("");
+              setPending(true);
               setRefresh(refresh + 1);
             }}
           >
@@ -305,6 +369,30 @@ function Dashboard({ onExpired }: { onExpired: () => void }) {
           </button>
         </p>
       )}
+      <label className="page-size">
+        Results per page{" "}
+        <select
+          value={size}
+          disabled={searching || pending}
+          onChange={(event) => {
+            const next = Number(event.target.value);
+            setSize(next);
+            setQueuePage(0);
+            setFlagsPage(0);
+            setPending(true);
+            setError("");
+            if (query) {
+              setOrders(undefined);
+              void search(query, 0, next);
+            }
+          }}
+        >
+          {[10, 25, 50].map((value) => (
+            <option key={value}>{value}</option>
+          ))}
+        </select>
+      </label>
+      {pending && <p role="status">Loading dashboard results…</p>}
       <div className="stats">
         <article>
           <ClipboardList />
@@ -322,11 +410,20 @@ function Dashboard({ onExpired }: { onExpired: () => void }) {
         </article>
       </div>
       <div className="desk">
-        <section className="desk-panel">
-          <h2>Order search</h2>
+        <section className="desk-panel" aria-labelledby="order-search-heading">
+          <h2 id="order-search-heading">Order search</h2>
           <form
             className="search-form"
-            onSubmit={(event) => void search(event)}
+            onSubmit={(event) => {
+              event.preventDefault();
+              const term = String(
+                new FormData(event.currentTarget).get("query") ?? "",
+              ).trim();
+              if (term) {
+                setOrders(undefined);
+                void search(term, 0);
+              }
+            }}
           >
             <label htmlFor="order-query">Phone, order ID or AWB</label>
             <div>
@@ -352,16 +449,24 @@ function Dashboard({ onExpired }: { onExpired: () => void }) {
               {orders.orders.map((order) => (
                 <OrderDetails key={order.order_id} order={order} />
               ))}
+              <Pager
+                label="Order pages"
+                page={orderPage}
+                size={size}
+                total={orders.total_orders}
+                busy={searching}
+                go={(page) => void search(query, page)}
+              />
             </>
           )}
         </section>
         <section className="desk-panel">
           <h2>Operational alerts</h2>
-          {flags && (
+          {flags && !pending && !error && (
             <>
               <h3>Delayed shipments</h3>
               {flags.delayed_shipments.length === 0 && (
-                <p>No delayed shipments.</p>
+                <p>No delayed shipments on this page.</p>
               )}
               <ul>
                 {flags.delayed_shipments.map((item) => (
@@ -374,7 +479,7 @@ function Dashboard({ onExpired }: { onExpired: () => void }) {
               </ul>
               <h3>Multiple open tickets</h3>
               {flags.multiple_open_ticket_customers.length === 0 && (
-                <p>No matching customers.</p>
+                <p>No matching customers on this page.</p>
               )}
               <ul>
                 {flags.multiple_open_ticket_customers.map((item) => (
@@ -384,25 +489,54 @@ function Dashboard({ onExpired }: { onExpired: () => void }) {
                   </li>
                 ))}
               </ul>
+              <Pager
+                label="Alert pages"
+                page={flagsPage}
+                size={size}
+                busy={pending}
+                total={Math.max(
+                  flags.delayed_shipment_count,
+                  flags.multiple_open_ticket_customer_count,
+                )}
+                go={(page) => {
+                  setPending(true);
+                  setFlagsPage(page);
+                }}
+              />
             </>
           )}
         </section>
         <section className="desk-panel queue">
           <h2>Open tickets</h2>
-          {queue && (
+          {queue && !pending && !error && (
             <p>
               {queue.total_open_tickets
                 ? `Showing ${queue.tickets.length} of ${queue.total_open_tickets} open tickets`
                 : "No open tickets."}
             </p>
           )}
-          {queue?.tickets.map((item) => (
-            <TicketCard
-              key={item.ticket.ticket_id}
-              item={item}
-              onError={report}
+          {!pending &&
+            !error &&
+            queue?.tickets.map((item) => (
+              <TicketCard
+                key={item.ticket.ticket_id}
+                item={item}
+                onError={report}
+              />
+            ))}
+          {queue && !pending && !error && (
+            <Pager
+              label="Ticket pages"
+              page={queuePage}
+              size={size}
+              total={queue.total_open_tickets}
+              busy={pending}
+              go={(page) => {
+                setPending(true);
+                setQueuePage(page);
+              }}
             />
-          ))}
+          )}
         </section>
       </div>
     </>

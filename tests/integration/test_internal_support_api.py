@@ -9,7 +9,9 @@ from pathlib import Path
 
 import httpx
 import pytest
+from redis.exceptions import ConnectionError as RedisConnectionError
 
+from daily_brew.api.access_store import verifier
 from daily_brew.api.main import app
 from daily_brew.chatbot.baseline import Result
 from daily_brew.core.logging import JsonFormatter
@@ -116,6 +118,60 @@ def _setup_support_workspace(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("anyio_backend", ["asyncio"])
+async def test_production_access_store_outage_fails_closed(
+    anyio_backend,
+    tmp_path,
+    monkeypatch,
+):
+    origin = "https://brew.example"
+    _setup_support_workspace(
+        tmp_path,
+        monkeypatch,
+        "DAILY_BREW_MODE=production\nDAILY_BREW_REDIS_URL=redis://localhost\n"
+        f"DAILY_BREW_WEB_ORIGIN={origin}\nDAILY_BREW_API_KEY=fixture\n"
+        "SUPPORT_STAFF_API_KEY=staff-fixture\n",
+    )
+
+    class OfflineRedis:
+        async def ping(self):
+            raise RedisConnectionError("private connection diagnostic")
+
+        async def eval(self, *args):
+            await self.ping()
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.setattr(
+        "daily_brew.api.main.Redis.from_url", lambda *a, **kw: OfflineRedis()
+    )
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url=origin,
+        ) as client,
+    ):
+        assert (await client.get("/health")).status_code == 200
+        assert (await client.get("/ready")).json()["reason"] == "access_unavailable"
+        login = await client.post(
+            "/api/v1/browser/staff/session",
+            json={"key": "staff-fixture"},
+            headers={"Origin": origin, "X-Daily-Brew-Browser": "1"},
+        )
+        assert login.status_code == 503
+        assert login.json() == {"detail": "Access service unavailable"}
+        assert "set-cookie" not in login.headers
+        denied = await client.get(
+            "/api/v1/internal/tickets/open",
+            headers={"X-Support-API-Key": "staff-fixture"},
+        )
+        assert denied.status_code == 503
+        assert denied.headers["X-Request-ID"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])
 async def test_browser_sessions_and_staff_workflow(
     anyio_backend, tmp_path, monkeypatch
 ):
@@ -154,6 +210,9 @@ async def test_browser_sessions_and_staff_workflow(
             value in cookie for value in ("httponly", "secure", "samesite=strict")
         )
         assert "staff-fixture" not in cookie
+        assert "__host-daily_brew_staff=" in cookie and "path=/" in cookie
+        assert "domain=" not in cookie
+        client.headers["X-CSRF-Token"] = signed_in.headers["X-CSRF-Token"]
         assert (await client.get(base + "/session")).status_code == 204
         result = await client.post(base + "/orders/search", json={"query": "DB10231"})
         assert {order["order_id"] for order in result.json()["orders"]} == {
@@ -162,6 +221,21 @@ async def test_browser_sessions_and_staff_workflow(
         }
         assert result.headers["cache-control"] == "no-store"
         assert (await client.get(base + "/flags")).status_code == 200
+        first = (await client.get(base + "/tickets/open?limit=1")).json()
+        second = (await client.get(base + "/tickets/open?limit=1&offset=1")).json()
+        assert first["total_open_tickets"] == second["total_open_tickets"] == 2
+        assert (
+            first["tickets"][0]["ticket"]["ticket_id"]
+            != second["tickets"][0]["ticket"]["ticket_id"]
+        )
+        assert (await client.get(base + "/tickets/open?limit=201")).status_code == 422
+        assert (
+            await client.put(
+                base + "/tickets/T501/draft",
+                headers={"X-CSRF-Token": "wrong"},
+                json={"draft_text": "Blocked"},
+            )
+        ).status_code == 403
         assert (
             await client.put(
                 base + "/tickets/T501/draft",
@@ -179,15 +253,16 @@ async def test_browser_sessions_and_staff_workflow(
             for item in opened.json()["tickets"]
         )
         assert (await client.get("/api/v1/internal/tickets/open")).status_code == 401
-        token = client.cookies.get("daily_brew_staff")
+        token = client.cookies.get("__Host-daily_brew_staff")
         assert (await client.delete(base + "/session")).status_code == 204
         assert (await client.get(base + "/session")).status_code == 401
-        client.cookies.set("daily_brew_staff", token, domain="brew.example")
+        client.cookies.set("__Host-daily_brew_staff", token, domain="brew.example")
         assert (await client.get(base + "/session")).status_code == 401
         client.cookies.clear()
         await client.post(base + "/session", json={"key": "staff-fixture"})
-        token = client.cookies.get("daily_brew_staff", domain="brew.example")
-        app.state.browser_access.sessions[token] = 0
+        token = client.cookies.get("__Host-daily_brew_staff", domain="brew.example")
+        csrf, absolute, _ = app.state.access_store.sessions[verifier(token)]
+        app.state.access_store.sessions[verifier(token)] = (csrf, absolute, 0)
         assert (await client.get(base + "/session")).status_code == 401
 
 

@@ -18,4 +18,8 @@ Fill entries as events occur. Link to a diff, test, issue or review that support
 
 ## Independent engineering decision
 
+### Prompt 12 verification observation
+
+The first desktop Playwright staff run selected an order ID globally. The same ID was in the order search results and in a closed ticket’s latest-order details, so Playwright rejected the ambiguous locator. I gave the search section an accessible name and scoped the assertion to it. The full three-viewport browser rerun passed all seven applicable tests. [Staff browser test](frontend/e2e/staff.spec.ts)
+
 Pending input from the engineer. Record the problem, alternatives considered, the engineer's choice and rationale, and evidence of the outcome.

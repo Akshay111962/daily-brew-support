@@ -9,6 +9,7 @@ from anyio import to_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Security
 from fastapi.security import APIKeyHeader
 
+from daily_brew.api.quotas import require_quota
 from daily_brew.api.schemas.support import (
     DelayedShipmentResponse,
     MultipleOpenTicketsResponse,
@@ -36,10 +37,13 @@ _support_key_header = APIKeyHeader(
 )
 
 
-def require_staff_access(
+async def require_staff_access(
     request: Request,
     supplied_key: Annotated[str | None, Security(_support_key_header)],
 ) -> None:
+    await require_quota(
+        request, "staff-api", request.app.state.api_settings.staff_limit
+    )
     support_settings: SupportSettings | None = getattr(
         request.app.state, "support_settings", None
     )
@@ -49,8 +53,9 @@ def require_staff_access(
             detail="Internal support authentication is not configured",
         )
     if not supplied_key or not hmac.compare_digest(
-        supplied_key, support_settings.staff_api_key
+        supplied_key.encode(), support_settings.staff_api_key.encode()
     ):
+        request.state.security_event = "authentication_failure"
         raise HTTPException(
             status_code=401,
             detail="Invalid or missing support staff API key",
@@ -192,5 +197,5 @@ async def save_reply_draft(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    logger.info("Internal reply draft saved: ticket_id=%s", draft.ticket_id)
+    logger.info("Internal reply draft saved")
     return ReplyDraftResponse(**asdict(draft))

@@ -697,3 +697,22 @@ blockquote {
     transition: none !important;
   }
 }
+
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-block: 14px 4px;
+}
+.pager button,
+.page-size select {
+  border: 1px solid #9a7046;
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+.page-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}

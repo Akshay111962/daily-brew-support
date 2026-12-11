@@ -329,6 +329,12 @@ def test_delayed_shipment_seven_day_boundaries_and_exclusions(tmp_path):
     _, d_later = svc.get_delayed_shipments(now=shipped_base + timedelta(days=15))
     ids_later = {f.order_id for f in d_later}
     assert ids_later == {"DB10240", "DB10241", "DB10242"}
+    for offset, expected in enumerate(d_later):
+        total, page = svc.get_delayed_shipments(
+            now=shipped_base + timedelta(days=15), limit=1, offset=offset
+        )
+        assert total == 3
+        assert [flag.order_id for flag in page] == [expected.order_id]
 
     # Multiple open ticket flag count
     multi_total, multi = svc.get_multiple_open_ticket_customers()
