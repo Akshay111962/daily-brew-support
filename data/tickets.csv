@@ -1,0 +1,121 @@
+ticket_id,customer_phone,created_at,channel,message,status
+T501,9876500011,2026-11-26T11:00:00,whatsapp,where is my order??,open
+T502,9876500033,2026-11-26T12:30:00,email,"I never got my coffee, refund please",open
+T503,9000100001,2026-12-11T17:41:00,whatsapp,"Order still shows packed, when will it ship?",open
+T504,9000100002,2026-12-01T18:10:00,email,"Mera order abhi tak aaya nahi hai, please check.",open
+T505,9000100003,2026-12-05T08:18:00,email,Delivery partner marked delivered but package not received.,open
+T506,9000100004,2026-12-09T23:43:00,phone,"Mera order abhi tak aaya nahi hai, please check.",open
+T507,9000100005,2026-12-10T13:04:00,whatsapp,"Mera order abhi tak aaya nahi hai, please check.",open
+T508,9000100006,2026-12-10T17:01:00,phone,Where is my shipment? Tracking hasn't moved.,open
+T509,9000100007,2026-12-05T17:17:00,email,"Mera order abhi tak aaya nahi hai, please check.",open
+T510,9000100008,2026-11-29T02:19:00,phone,Delivery partner marked delivered but package not received.,open
+T511,9000100009,2026-11-29T19:22:00,email,Need an update on my returned order.,open
+T512,9000100010,2026-12-07T10:28:00,phone,"Mera order abhi tak aaya nahi hai, please check.",open
+T513,9000100011,2026-12-03T22:30:00,email,Need an update on my returned order.,open
+T514,9000100012,2026-11-27T00:37:00,whatsapp,"Mera order abhi tak aaya nahi hai, please check.",open
+T515,9000100001,2026-11-29T02:37:00,phone,"Order still shows packed, when will it ship?",open
+T516,9000100002,2026-12-09T04:07:00,chat,Where is my shipment? Tracking hasn't moved.,open
+T517,9000100003,2026-12-02T06:25:00,whatsapp,"Mera order abhi tak aaya nahi hai, please check.",open
+T518,9000100004,2026-12-04T08:11:00,whatsapp,Need an update on my returned order.,open
+T519,9000100005,2026-12-10T08:15:00,email,Where is my shipment? Tracking hasn't moved.,open
+T520,9000100006,2026-12-07T18:09:00,whatsapp,Need an update on my returned order.,open
+T521,9000100007,2026-11-28T02:24:00,phone,"Bottle leaked in transit, please review my case.",open
+T522,9000100008,2026-12-07T19:31:00,whatsapp,"Bottle leaked in transit, please review my case.",open
+T523,9000100009,2026-12-02T13:18:00,whatsapp,Where is my shipment? Tracking hasn't moved.,open
+T524,9000100010,2026-12-06T22:20:00,chat,Where is my shipment? Tracking hasn't moved.,open
+T525,9000100011,2026-12-10T06:03:00,phone,"Bottle leaked in transit, please review my case.",open
+T526,9000100012,2026-12-01T23:28:00,chat,Delivery partner marked delivered but package not received.,open
+T527,9000100001,2026-12-05T13:09:00,email,Need an update on my returned order.,open
+T528,9000100002,2026-12-11T10:23:00,phone,Where is my shipment? Tracking hasn't moved.,open
+T529,9000100003,2026-12-03T17:42:00,chat,"Mera order abhi tak aaya nahi hai, please check.",open
+T530,9000100004,2026-12-07T11:28:00,chat,"Bottle leaked in transit, please review my case.",open
+T531,9000999999,2026-12-02T08:54:00,whatsapp,"Hi, I have not received my order update yet.",open
+T532,9000100082,2026-11-30T05:08:00,chat,"Order still shows packed, when will it ship?",open
+T533,9000100258,2026-12-01T22:46:00,phone,Delivery partner marked delivered but package not received.,open
+T534,9000100263,2026-12-04T10:52:00,email,Where is my shipment? Tracking hasn't moved.,open
+T535,9000100423,2026-12-11T22:03:00,whatsapp,"Order still shows packed, when will it ship?",open
+T536,9000100127,2026-12-10T02:12:00,whatsapp,"Mera order abhi tak aaya nahi hai, please check.",open
+T537,9000100454,2026-11-27T21:32:00,email,Where is my shipment? Tracking hasn't moved.,open
+T538,9000100411,2026-12-05T23:54:00,email,"Mera order abhi tak aaya nahi hai, please check.",open
+T539,9000100424,2026-11-27T11:35:00,email,Need an update on my returned order.,open
+T540,9000100423,2026-11-30T02:12:00,email,"Bottle leaked in transit, please review my case.",open
+T541,9000100163,2026-11-29T18:39:00,chat,Need an update on my returned order.,open
+T542,9000100235,2026-11-29T11:44:00,email,Delivery partner marked delivered but package not received.,open
+T543,9000100098,2026-12-01T09:35:00,chat,Need an update on my returned order.,open
+T544,9000100051,2026-12-02T21:04:00,email,"Mera order abhi tak aaya nahi hai, please check.",open
+T545,9000100137,2026-12-07T21:21:00,email,"Mera order abhi tak aaya nahi hai, please check.",open
+T546,9000100074,2026-12-05T03:23:00,chat,"Order still shows packed, when will it ship?",open
+T547,9000100412,2026-12-10T09:20:00,email,"Bottle leaked in transit, please review my case.",open
+T548,9000100023,2026-12-08T00:14:00,whatsapp,"Bottle leaked in transit, please review my case.",open
+T549,9000100129,2026-12-08T08:35:00,whatsapp,"Mera order abhi tak aaya nahi hai, please check.",open
+T550,9000100181,2026-12-11T15:36:00,email,Need an update on my returned order.,open
+T551,9000100309,2026-11-27T17:19:00,chat,"Mera order abhi tak aaya nahi hai, please check.",open
+T552,9000100439,2026-12-01T20:21:00,phone,Where is my shipment? Tracking hasn't moved.,open
+T553,9000100192,2026-11-28T08:16:00,email,"Mera order abhi tak aaya nahi hai, please check.",open
+T554,9000100038,2026-11-29T14:26:00,email,"Bottle leaked in transit, please review my case.",open
+T555,9000100130,2026-11-27T14:35:00,chat,Need an update on my returned order.,open
+T556,9000100134,2026-12-10T00:26:00,whatsapp,"Mera order abhi tak aaya nahi hai, please check.",open
+T557,9000100217,2026-12-03T01:07:00,chat,Need an update on my returned order.,open
+T558,9000100210,2026-12-01T22:19:00,email,"Bottle leaked in transit, please review my case.",open
+T559,9000100456,2026-12-01T12:38:00,whatsapp,Delivery partner marked delivered but package not received.,open
+T560,9000100168,2026-12-10T19:36:00,whatsapp,"Order still shows packed, when will it ship?",open
+T561,9000100272,2026-11-29T18:58:00,phone,"Mera order abhi tak aaya nahi hai, please check.",open
+T562,9000100132,2026-11-30T17:24:00,chat,Need an update on my returned order.,open
+T563,9000100415,2026-12-05T01:00:00,whatsapp,Wanted invoice copy for recent beans order.,closed
+T564,9000100208,2026-11-28T19:27:00,email,Confirmed delivery address before dispatch.,closed
+T565,9000100065,2026-11-29T11:30:00,email,Confirmed delivery address before dispatch.,closed
+T566,9000100020,2026-12-09T17:42:00,phone,Wanted invoice copy for recent beans order.,closed
+T567,9000100326,2026-12-06T00:07:00,phone,Confirmed delivery address before dispatch.,closed
+T568,9000100073,2026-12-03T14:40:00,whatsapp,"Thanks, received the coffee today!",closed
+T569,9000100179,2026-12-02T06:23:00,phone,Asked about cold brew storage instructions.,closed
+T570,9000100291,2026-11-28T20:56:00,whatsapp,Confirmed delivery address before dispatch.,closed
+T571,9000100004,2026-12-05T00:11:00,email,Asked about cold brew storage instructions.,closed
+T572,9000100282,2026-11-29T11:22:00,chat,"Thanks, received the coffee today!",closed
+T573,9000100042,2026-12-04T23:44:00,email,Wanted invoice copy for recent beans order.,closed
+T574,9000100048,2026-11-29T04:37:00,whatsapp,Confirmed delivery address before dispatch.,closed
+T575,9000100020,2026-12-02T21:53:00,email,"Thanks, received the coffee today!",closed
+T576,9000100150,2026-11-27T03:53:00,whatsapp,Wanted invoice copy for recent beans order.,closed
+T577,9000100016,2026-12-07T12:31:00,whatsapp,Confirmed delivery address before dispatch.,closed
+T578,9000100406,2026-12-02T15:48:00,email,Asked about cold brew storage instructions.,closed
+T579,9000100161,2026-11-29T00:04:00,phone,Asked about cold brew storage instructions.,closed
+T580,9000100183,2026-12-07T06:02:00,chat,Confirmed delivery address before dispatch.,closed
+T581,9000100142,2026-12-03T08:37:00,email,Asked about cold brew storage instructions.,closed
+T582,9000100458,2026-12-10T07:33:00,phone,Confirmed delivery address before dispatch.,closed
+T583,9000100444,2026-12-03T03:59:00,phone,"Thanks, received the coffee today!",closed
+T584,9000100246,2026-12-10T18:13:00,chat,Confirmed delivery address before dispatch.,closed
+T585,9000100374,2026-12-10T08:13:00,email,"Thanks, received the coffee today!",closed
+T586,9000100068,2026-12-02T22:54:00,phone,"Thanks, received the coffee today!",closed
+T587,9000100285,2026-12-06T03:03:00,phone,"Thanks, received the coffee today!",closed
+T588,9000100416,2026-12-02T16:10:00,email,Wanted invoice copy for recent beans order.,closed
+T589,9000100120,2026-11-29T23:00:00,whatsapp,Asked about cold brew storage instructions.,closed
+T590,9000100317,2026-12-01T13:21:00,phone,Confirmed delivery address before dispatch.,closed
+T591,9000100107,2026-12-08T06:52:00,email,Wanted invoice copy for recent beans order.,closed
+T592,9000100122,2026-11-28T20:43:00,chat,Asked about cold brew storage instructions.,closed
+T593,9000100002,2026-12-02T05:22:00,phone,Confirmed delivery address before dispatch.,closed
+T594,9000100205,2026-12-09T21:29:00,email,Wanted invoice copy for recent beans order.,closed
+T595,9000100107,2026-12-04T11:39:00,chat,Confirmed delivery address before dispatch.,closed
+T596,9000100334,2026-11-27T08:38:00,chat,Confirmed delivery address before dispatch.,closed
+T597,9000100395,2026-12-04T03:46:00,email,Asked about cold brew storage instructions.,closed
+T598,9000100166,2026-12-09T21:36:00,chat,Wanted invoice copy for recent beans order.,closed
+T599,9000100018,2026-12-10T04:38:00,chat,"Thanks, received the coffee today!",closed
+T600,9000100101,2026-12-02T11:17:00,whatsapp,"Thanks, received the coffee today!",closed
+T601,9000100010,2026-12-04T00:58:00,phone,"Thanks, received the coffee today!",closed
+T602,9000100257,2026-12-07T23:09:00,email,Asked about cold brew storage instructions.,closed
+T603,9000100418,2026-12-05T05:35:00,whatsapp,"Thanks, received the coffee today!",closed
+T604,9000100424,2026-11-28T06:08:00,whatsapp,Confirmed delivery address before dispatch.,closed
+T605,9000100026,2026-11-27T19:44:00,whatsapp,Asked about cold brew storage instructions.,closed
+T606,9000100260,2026-12-10T12:44:00,chat,Wanted invoice copy for recent beans order.,closed
+T607,9000100087,2026-11-29T17:15:00,phone,"Thanks, received the coffee today!",closed
+T608,9000100209,2026-12-02T06:19:00,whatsapp,Confirmed delivery address before dispatch.,closed
+T609,9000100438,2026-12-08T22:57:00,whatsapp,Confirmed delivery address before dispatch.,closed
+T610,9000100375,2026-12-07T23:13:00,phone,"Thanks, received the coffee today!",closed
+T611,9000100315,2026-11-30T19:31:00,email,Confirmed delivery address before dispatch.,closed
+T612,9000100206,2026-12-10T21:32:00,email,Wanted invoice copy for recent beans order.,closed
+T613,9000100318,2026-12-05T06:47:00,phone,"Thanks, received the coffee today!",closed
+T614,9000100079,2026-12-02T13:11:00,email,"Thanks, received the coffee today!",closed
+T615,9000100094,2026-12-08T19:31:00,phone,Confirmed delivery address before dispatch.,closed
+T616,9000100380,2026-11-30T00:49:00,chat,Wanted invoice copy for recent beans order.,closed
+T617,9000100334,2026-12-01T13:18:00,email,Wanted invoice copy for recent beans order.,closed
+T618,9000100245,2026-12-05T21:08:00,email,"Thanks, received the coffee today!",closed
+T619,9000100341,2026-12-11T08:45:00,chat,Wanted invoice copy for recent beans order.,closed
+T620,9000100227,2026-11-30T02:12:00,phone,"Thanks, received the coffee today!",closed

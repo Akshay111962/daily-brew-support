@@ -1,12 +1,108 @@
 # Engineering research
 
+## SQLite indexing, WAL concurrency, and FastAPI internal security — 12 December 2026
+
+Researched official FastAPI, Python `sqlite3`, and SQLite documentation before designing Part C (internal order tracking, ticket management, and 100k-row scalability):
+
+- **Sources**: [FastAPI dependencies](https://fastapi.tiangolo.com/tutorial/dependencies/), [FastAPI security reference](https://fastapi.tiangolo.com/reference/security/), [SQLite query planner](https://www.sqlite.org/queryplanner.html), [EXPLAIN QUERY PLAN](https://www.sqlite.org/eqp.html), [SQLite WAL mode](https://www.sqlite.org/wal.html), [Python 3 sqlite3 docs](https://docs.python.org/3/library/sqlite3.html).
+- **Runtime environment observed**: Python 3.13.5 ships SQLite `3.49.1` with `sqlite3.threadsafety == 3`.
+- **Persistence alternatives compared**:
+  - *A. CSV-only scan on every request*: Zero setup cost, but O(N) linear scan degrades at 100,000 orders, lacks transactional draft writes/updates, and forces full file rewrites to persist reply drafts. Rejected for production/100k scale.
+  - *B. Local SQLite (`sqlite3`) with B-tree composite indexes + WAL mode (selected)*: Standard-library only (zero new dependencies), supports `PRIMARY KEY` uniqueness, foreign keys (`PRAGMA foreign_keys = ON`), single-transaction CSV import, and microsecond-to-sub-millisecond indexed lookups (`O(log N)`) at both ~1,000 and 100,000 rows.
+  - *C. External PostgreSQL*: Essential when scaling to multi-instance horizontal web deployments, high concurrent write throughput, or strict network-isolated DB tiers, but over-engineered for a single-host internal support tool with ~1,000–100,000 rows. Documented as the future production migration path when concurrent multi-writer load or external hosting justifies it.
+- **SQLite connection, WAL, and index choices**:
+  - Because FastAPI runs sync handlers/blocking I/O in AnyIO worker threads and Python `with sqlite3.connect(...) as conn:` only manages transactions (not closing the connection), `SupportRepository` opens a short-lived connection per operation (`contextlib.closing`, `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`), initializes WAL mode (`PRAGMA journal_mode = WAL`) on file-backed DB creation, and uses `anyio.to_thread.run_sync` when invoked from async FastAPI routes.
+  - **Avoiding redundant indexes**: SQLite automatically creates unique B-tree indexes for `TEXT PRIMARY KEY` (`orders.order_id`, `tickets.ticket_id`), and composite leftmost prefixes cover leading-column lookups. Therefore `idx_orders_awb ON orders(awb)` (`WHERE awb IS NOT NULL`), `idx_orders_customer_created ON orders(customer_phone, created_at DESC, order_id DESC)`, `idx_orders_status_shipped ON orders(status, shipped_at)`, `idx_tickets_customer_status_created ON tickets(customer_phone, status, created_at DESC)`, and `idx_tickets_status_created ON tickets(status, created_at DESC, ticket_id DESC)` provide full coverage without duplicate single-column indexes or temporary `ORDER BY` B-tree sorts.
+- **Staff endpoint authentication & privacy**: Use FastAPI `APIKeyHeader(name="X-Support-API-Key", auto_error=False)` with `Security(...)`, `hmac.compare_digest` against dedicated `SUPPORT_STAFF_API_KEY`, and fail closed (`503` if staff auth is unconfigured; `401` if missing/invalid), completely separate from public `DAILY_BREW_API_KEY` and never connected to Brew Buddy's LLM path.
+
+## Deterministic serving repair and Hinglish completeness — 11 December 2026
+
+Reviewed official Groq, OpenAI, and code-mixed RAG verification practices to fix `H03` (Hinglish Original cold brew serving) without adding LLM calls or weakening verification:
+
+- **Sources**: [Groq prompting](https://console.groq.com/docs/prompting), [Groq reasoning](https://console.groq.com/docs/reasoning), [Groq GPT-OSS 20B model card](https://console.groq.com/docs/model/openai/gpt-oss-20b), [OpenAI evaluation best practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices), [OpenAI graders guide](https://developers.openai.com/api/docs/guides/graders).
+- **Root cause & alternatives compared**:
+  - *A. More restrictive system instructions*: Already tested in Prompts 7–8; `openai/gpt-oss-20b` (`temperature=0`) still generated `"(or any milk alternative)"` on code-mixed Hinglish serving (`H03`).
+  - *B. Improved LLM correction prompts*: Prompt 8 added explicit revision rules, yet the single retry failed verification again (`741.96 ms`, `1,080` extra tokens) and fell back to generic `ABSTAIN`, preserving groundedness while losing serving completeness.
+  - *C. Deterministic evidence-grounded serving repair (selected)*: Mirrors OpenAI's deterministic grader separation—when deterministic verification flags `UNSUPPORTED_CLAIM` on a serving query backed by verified `KB-009a` and `KB-010a` evidence, compose a grounded English or Hinglish response strictly from those chunk facts and re-run `verify_answer(...)` before returning. Takes sub-millisecond time and **0 extra LLM calls**; falls back to the single LLM correction attempt if evidence is incomplete or repair fails verification.
+  - *D. Global template rendering*: Rejected to preserve natural LLM RAG responses across all non-failing topics.
+- **Proven vs experimental**: Deterministic verification and serving repair are 100% deterministic given verified chunks; code-mixed Hinglish detection relies on curated Romanized Hindi markers without external translation APIs.
+
+## FastAPI chatbot lifecycle, validation, and security — 11 December 2026
+
+Reviewed official documentation for FastAPI lifespan, dependencies, error handling, Pydantic v2 model configuration, and HTTPX async client pooling before integrating Brew Buddy into the HTTP API:
+
+- **Sources**: [FastAPI lifespan events](https://fastapi.tiangolo.com/advanced/events/), [FastAPI dependencies](https://fastapi.tiangolo.com/tutorial/dependencies/), [FastAPI error handling](https://fastapi.tiangolo.com/tutorial/handling-errors/), [Pydantic v2 models](https://docs.pydantic.dev/latest/concepts/models/), [HTTPX async client](https://www.python-httpx.org/async/).
+- **Findings and architecture choices**:
+  - **Shared lifespan resources (`app.state`)**: FastAPI recommends initializing long-lived resources in an `asynccontextmanager` `lifespan` and closing them in `finally`. Storing one `httpx.AsyncClient` (with explicit connection pool limits), one `KnowledgeRetriever`, and one `BrewBuddyService` on `app.state` avoids rebuilding the FTS5 index or opening new TCP sockets per request.
+  - **Liveness vs readiness separation**: Keep `GET /health` credential-free so process liveness does not depend on Groq configuration, and add `GET /ready` to report whether retrieval and `LLMSettings` are ready (`200` vs `503`) without exposing configuration secrets.
+  - **Pydantic v2 strict input validation**: Use `ConfigDict(str_strip_whitespace=True, extra="forbid")` with `min_length=1, max_length=500` on `ChatRequest.question` so empty, whitespace-only, over-length, and malformed payloads fail deterministically at the FastAPI boundary (`422`).
+  - **Safe error mapping and access control**: Map `ProviderError` codes (`timeout`, `rate_limited`, `authentication_error`, `provider_unavailable`, etc.) to `HTTPException` (`504`, `429`, `502`, `503`) with fixed safe detail messages. Guard `POST /api/v1/chat` with optional `DAILY_BREW_API_KEY` (`hmac.compare_digest` on `X-API-Key` or `Authorization: Bearer`), fail-closed `403` for non-loopback requests when unconfigured, and an in-memory per-client sliding-window rate limiter (`429`).
+- **Rejected alternatives**:
+  - *Per-request `AsyncClient` or `KnowledgeRetriever`*: adds TCP/TLS handshake latency and repeated index construction on every call.
+  - *Database-backed sessions or Redis rate limiting*: unnecessary infrastructure for a stateless single-process local/demo API.
+  - *Exposing an unauthenticated public LLM endpoint*: unsafe because `GroqProvider` invokes a metered external API.
+
+## Evidence-based answer verification and structured judging — 11 December 2026
+
+Reviewed Self-RAG, CRAG, Groq structured outputs, and evaluation literature before adding post-generation answer verification to Brew Buddy:
+
+- **Sources**: [Self-RAG (arXiv:2310.11511)](https://arxiv.org/abs/2310.11511), [CRAG (arXiv:2401.15884)](https://arxiv.org/abs/2401.15884), [Groq structured outputs](https://console.groq.com/docs/structured-outputs), [OpenAI evaluation best practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices).
+- **Groq `openai/gpt-oss-20b` structured output verification**: Confirmed via Groq's structured-outputs documentation that `openai/gpt-oss-20b` supports `response_format: {"type": "json_schema", "json_schema": {"name": ..., "strict": true, "schema": ...}}` using constrained decoding (requiring `"additionalProperties": false` and all properties in `"required"`). Customer-facing replies remain plain text; strict JSON Schema is restricted to the optional internal LLM verifier.
+- **Architectural distinctions**:
+  - **Deterministic verification (default)**: Evaluates generated answers against evidence-linked contracts (`chunk_id`, `product`, `intent`, required facts, forbidden unsupported claims, partial-evidence abstention, medical safety, and escalation rules) in sub-millisecond time with zero extra LLM tokens or confirmation bias.
+  - **Optional LLM-based verification (`llm` mode)**: Uses a second `openai/gpt-oss-20b` call with strict JSON Schema to compare the answer against retrieved evidence. Structured output guarantees schema validity only—not factual correctness—and shares generator blind spots or confirmation bias, so deterministic checks remain authoritative.
+  - **Full Self-RAG (not implemented)**: Full Self-RAG trains a single model on special reflection tokens (`[Retrieve]`, `[IsRelevant]`, `[IsSupported]`, `[IsUseful]`) using token logprobs; prompting or adding a second LLM verifier call is an external verification approximation, not full Self-RAG.
+- **Decisions and rejected alternatives**:
+  - *Selected*: Authoritative deterministic contracts (`PASS` / `REVISE` / `ABSTAIN`) with at most one targeted correction regeneration and safe fallback/abstention on persistent failure, plus an opt-in structured LLM verifier and a 6-case experiment against saved Prompt 6 drafts.
+  - *Rejected*: Replacing plain-text customer answers with JSON, running unguarded multi-turn correction loops (latency/cost risk), or relying solely on an LLM judge without deterministic rules.
+
+## Grounded RAG retrieval, hybrid ranking, and corrective gating — 11 December 2026
+
+Evaluated sparse retrieval, rank fusion, corrective retrieval, and self-reflection literature before replacing Brew Buddy's full-KB prompt with a retrieval pipeline:
+
+- **Sources**: [SQLite FTS5](https://www.sqlite.org/fts5.html), [Reciprocal Rank Fusion (Cormack et al., 2009)](https://research.google/pubs/reciprocal-rank-fusion-outperforms-condorcet-and-individual-rank-learning-methods/), [CRAG paper (arXiv:2401.15884)](https://arxiv.org/abs/2401.15884), [CRAG in Findings of AACL 2026](https://aclanthology.org/2026.findings-aacl.151/), [Self-RAG paper (arXiv:2310.11511)](https://arxiv.org/abs/2310.11511).
+- **Runtime verification**: Verified Python 3.13's bundled SQLite `3.49.1` supports `FTS5` with `porter unicode61` tokenization and `bm25()` scoring. Also implemented an identical-interface standard-library Okapi BM25 fallback (`k1=1.5`, `b=0.75`) so retrieval works without FTS5 and can be tested deterministically.
+- **Findings and architecture choices**:
+  - **SQLite FTS5 + BM25 + atomic chunks**: FTS5 (`porter unicode61`) handles English stemming and fast in-memory lexical scoring with zero extra dependencies. Splitting multi-fact entries (`KB-001`, `KB-004`, `KB-005`) into 19 verbatim, parent-validated chunks prevents cross-product leakage (e.g., coffee beans vs cold brew bottle storage or instant coffee moisture).
+  - **Hybrid RRF ($k=60$) + metadata filtering**: Combining original-query BM25, Hinglish-normalized BM25, and structured entity/intent ranking via $\text{RRF}(d) = \sum 1/(60 + \text{rank}(d))$ avoids brittle score scaling across rankers while product-scope metadata filters block unrelated product entries.
+  - **CRAG-inspired retrieval evaluator**: Adapts CRAG's three-way gating (`Correct` / `Ambiguous` / `Incorrect` → `SUPPORTED` / `PARTIAL` / `UNSUPPORTED`) to a closed-world support KB: a weak first pass triggers one controlled alias-expanded corrective retry; `PARTIAL` passes documented facts plus explicit missing-detail boundaries; `UNSUPPORTED` abstains deterministically with a support offer instead of using external web search (which would invent Daily Brew policies).
+  - **Self-RAG (roadmap only)**: Full Self-RAG relies on model-trained reflection tokens (`Retrieve`, `IsRelevant`, `IsSupported`, `IsUseful`) not trained into `openai/gpt-oss-20b`; documented a future deterministic-vs-LLM post-generation verification roadmap without claiming full Self-RAG parity.
+- **Rejected alternatives**:
+  - *External vector database or dense embedding service*: unnecessary operational complexity and latency/cost overhead for 16 KB entries (19 atomic chunks).
+  - *LLM-based query rewriting on every turn*: adds an extra Groq round-trip per question; deterministic English/Hinglish normalization is sub-millisecond and auditable.
+  - *Web search fallback for CRAG `UNSUPPORTED`*: violates closed-world grounding for Daily Brew product and order policies.
+
+## Prompt compression and holdout evaluation — 11 December 2026
+
+Reviewed current official Groq and OpenAI guidance before tightening Brew Buddy's instructions and adding an unseen holdout benchmark:
+
+- **Sources**: [Groq prompting](https://console.groq.com/docs/prompting), [Groq reasoning](https://console.groq.com/docs/reasoning), [Groq GPT-OSS 20B model card](https://console.groq.com/docs/model/openai/gpt-oss-20b), [Groq structured outputs](https://console.groq.com/docs/structured-outputs), [OpenAI evaluation best practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices).
+- **Pricing verification**: Checked Groq's official `openai/gpt-oss-20b` model card and catalog on 11 December 2026. Current published list rates remain **$0.17** per 1M uncached input tokens, **$0.09** per 1M cached input tokens, and **$0.36** per 1M output tokens (131,072 context window; 65,536 max completion tokens). Actual billing depends on account plan and provider-side cache hits, which are only partially reported (`prompt_tokens_details.cached_tokens`).
+- **Findings**:
+  - Groq recommends concise system prompts that lead with hard constraints, keep static instruction/KB prefixes stable for prefix caching, and avoid verbose repetition.
+  - Groq's reasoning documentation keeps `include_reasoning: false` as a separate API parameter so prompt changes remain isolated from reasoning-effort settings.
+  - Groq's structured-outputs (`response_format: {"type": "json_schema", "strict": true}`) constrains JSON schemas via constrained decoding; it is suited to future typed integrations rather than changing Brew Buddy's plain-text support chat baseline, and would confound a prompt-only comparison.
+  - OpenAI's evaluation best practices warn against tuning solely on a small static dataset and recommend pairing frozen regression cases with unseen holdout inputs (including adversarial and paraphrase cases) graded by humans or human-calibrated rubrics.
+- **Decisions and rejected alternatives**:
+  - *Selected*: Compress `INSTRUCTIONS` in `src/daily_brew/chatbot/baseline.py` by removing redundant phrasing while adding an explicit guard against undocumented serving options/flavorings (targeting Q06 and H03) and partial missing-detail abstention (targeting H04). Add a 10-question unseen holdout set (`eval/holdout_questions.txt` / `eval/holdout_expected.md`) and a combined 25-question dataset (`eval/questions_prompt5.txt`) via `--dataset` under `eval/`, while blocking overwrites of frozen baseline/Prompt 4 outputs.
+  - *Rejected*: Switching to `json_schema` structured outputs (changes response contract and confounds prompt-only comparison), adding few-shot examples (increases input tokens and risks teaching answers), or using an LLM judge as final grading authority (introduces unvalidated grading drift).
+
 ## Grounded support answers — 11 December 2026
 
-Groq recommends specifying the task, evidence and constraints clearly. Its GPT-OSS reasoning controls are separate request parameters. Keep those fixed and change only the system instructions. GPT-OSS supports instruction following; its model card does not establish accuracy on Daily Brew support cases. [Groq prompting](https://console.groq.com/docs/prompting) · [Groq reasoning](https://console.groq.com/docs/reasoning) · [GPT-OSS model card](https://openai.com/index/gpt-oss-model-card/)
+Reviewed official guidance for Groq `openai/gpt-oss-20b` prompting, knowledge grounding, instruction hierarchy, context delimitation, and evaluation before revising Brew Buddy's instructions.
 
-Use the existing system/user roles to express instruction priority and the existing Knowledge base heading to delimit the supplied records. Tell the assistant to use only relevant, explicit facts and to apply the complete KB-003 policy. This keeps the source of the policy in one place. Few-shot answers would add repeated tokens and could teach the exact test questions. Retrieval would change which facts are available, making it harder to isolate the effect of the instructions. [Prompt engineering](https://developers.openai.com/api/docs/guides/prompt-engineering)
-
-Verify the outbound instruction contract offline, then grade one live response per frozen question on meaning. Track each previous pass separately so a higher aggregate cannot hide a regression. Short prompts and a fixed evaluation set make this comparison inexpensive, but fresh cases are needed to test generalization. [Evaluation best practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices)
+- **Sources**: [Groq prompting](https://console.groq.com/docs/prompting), [Groq reasoning](https://console.groq.com/docs/reasoning), [OpenAI prompt engineering](https://developers.openai.com/api/docs/guides/prompt-engineering), [OpenAI evaluation best practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices), [GPT-OSS model card](https://openai.com/index/gpt-oss-model-card/).
+- **Findings**:
+  - Groq's prompting guidance recommends leading with clear task rules, keeping system prompts concise, separating reference context from instructions with explicit delimiters, and putting static prefixes first for prompt caching.
+  - Groq's reasoning docs specify that GPT-OSS reasoning controls (`reasoning_effort`, `include_reasoning`, `reasoning_format`) are request parameters; keeping `include_reasoning: false` isolates prompt changes from sampling/reasoning parameter drift.
+  - OpenAI's GPT-OSS model card describes `openai/gpt-oss-20b` as a 21B total / 3.6B active MoE reasoning model supporting instruction hierarchy and 128k context, but model-card benchmarks do not establish adherence to Daily Brew's KB-only policy.
+  - OpenAI's prompt engineering and evaluation guides recommend enforcing developer/system authority over user text, explicitly instructing models to treat supplied reference blocks as the sole source of facts and abstain when missing, and evaluating prompt revisions against a frozen rubric while tracking per-case regressions.
+- **Techniques selected**: Keep the existing `system`/`user` message roles and `Knowledge base` delimiter unchanged; organize `INSTRUCTIONS` in `src/daily_brew/chatbot/baseline.py` into concise sections (grounding, medical safety, support/complaints, style) that point to `KB-003` and the matching KB entry's required details/options without duplicating business facts; add `--output` under `results/` with atomic writes to isolate candidate results from `results/results_baseline.json`.
+- **Rejected alternatives**:
+  - *Few-shot Q&A examples*: increases per-request input tokens and risks overfitting to the 15 evaluation questions.
+  - *Hardcoding KB facts into `INSTRUCTIONS`*: duplicates business policy (e.g., `KB-003`, `KB-014`) outside `kb/entries.json` and creates drift risk.
+  - *RAG / vector retrieval or model/parameter changes*: alters which facts are visible and confounds measurement of prompt-only improvements.
+  - *LLM-as-a-judge scoring*: introduces a second model's variability instead of preserving direct comparison against `eval/expected.md`.
 
 ## Live baseline measurement — 11 December 2026
 

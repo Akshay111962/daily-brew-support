@@ -1,6 +1,7 @@
 import asyncio
+import json
 from dataclasses import dataclass
-from typing import Annotated, Protocol, Self
+from typing import Annotated, Any, Protocol, Self
 
 import httpx
 from pydantic import BaseModel, Field, StrictInt, ValidationError, model_validator
@@ -71,27 +72,47 @@ class Provider(Protocol):
     async def generate(self, model: str, system: str, question: str) -> Reply: ...
 
 
+class StructuredProvider(Provider, Protocol):
+    async def generate_structured(
+        self,
+        model: str,
+        system: str,
+        prompt: str,
+        schema_name: str,
+        schema: dict[str, Any],
+    ) -> Reply: ...
+
+
 class GroqProvider:
     def __init__(self, client: httpx.AsyncClient, settings: LLMSettings):
         self.client = client
         self.settings = settings
 
-    async def generate(self, model: str, system: str, question: str) -> Reply:
+    async def _request_completion(
+        self,
+        model: str,
+        system: str,
+        user_content: str,
+        response_format: dict[str, Any] | None = None,
+    ) -> Reply:
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user_content},
+            ],
+            "temperature": 0,
+            "max_completion_tokens": 2048,
+            "include_reasoning": False,
+        }
+        if response_format is not None:
+            payload["response_format"] = response_format
         try:
             async with asyncio.timeout(30):
                 response = await self.client.post(
                     "https://api.groq.com/openai/v1/chat/completions",
                     headers={"Authorization": f"Bearer {self.settings.api_key}"},
-                    json={
-                        "model": model,
-                        "messages": [
-                            {"role": "system", "content": system},
-                            {"role": "user", "content": question},
-                        ],
-                        "temperature": 0,
-                        "max_completion_tokens": 2048,
-                        "include_reasoning": False,
-                    },
+                    json=payload,
                     timeout=30,
                 )
         except (TimeoutError, httpx.TimeoutException):
@@ -117,7 +138,47 @@ class GroqProvider:
             raise ProviderError("invalid_provider_response", parsed.usage)
         return Reply(choice.message.content.strip(), parsed.usage)
 
+    async def generate(self, model: str, system: str, question: str) -> Reply:
+        return await self._request_completion(model, system, question)
+
+    async def generate_structured(
+        self,
+        model: str,
+        system: str,
+        prompt: str,
+        schema_name: str,
+        schema: dict[str, Any],
+    ) -> Reply:
+        response_format = {
+            "type": "json_schema",
+            "json_schema": {
+                "name": schema_name,
+                "strict": True,
+                "schema": schema,
+            },
+        }
+        return await self._request_completion(
+            model, system, prompt, response_format=response_format
+        )
+
 
 class MockProvider:
     async def generate(self, model: str, system: str, question: str) -> Reply:
         return Reply("MOCK fixture response", None)
+
+    async def generate_structured(
+        self,
+        model: str,
+        system: str,
+        prompt: str,
+        schema_name: str,
+        schema: dict[str, Any],
+    ) -> Reply:
+        payload = {
+            "decision": "PASS",
+            "unsupported_claims": [],
+            "missing_facts": [],
+            "evidence_ids_used": [],
+            "summary": "MOCK structured verification",
+        }
+        return Reply(json.dumps(payload), None)

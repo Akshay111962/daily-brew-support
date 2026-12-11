@@ -1,25 +1,45 @@
 # Architecture
 
-Uvicorn serves a single FastAPI ASGI application. During lifespan startup the application reads settings once, validates the log level and configures the application logger. A configuration error stops startup. The health handler returns a constant JSON response without disk, database or network access. It measures process liveness only.
+Uvicorn serves a single FastAPI ASGI application hosting both the Part B Brew Buddy chatbot (`/health`, `/ready`, `/api/v1/chat`) and the Part C internal support API (`/api/v1/internal/*`). During lifespan startup the application reads logging, API security, support storage, and optional LLM settings, builds one `httpx.AsyncClient` connection pool, one `KnowledgeRetriever` index, one `BrewBuddyService`, a `SlidingWindowRateLimiter`, and initializes `SupportRepository` + `SupportService` on `app.state`, closing the retriever and HTTP client on shutdown. A logging configuration error stops startup; missing/invalid LLM credentials leave the chatbot unready without breaking liveness or internal support endpoints. `GET /health` returns a constant JSON response for process liveness only, while `GET /ready` checks retrieval and LLM readiness separately. `POST /api/v1/chat` enforces API access control (`DAILY_BREW_API_KEY` or loopback-only local access) and delegates to `daily_brew.chatbot.baseline.ask` (with `verification_mode="deterministic"`). The internal endpoints under `/api/v1/internal/*` require a separate `SUPPORT_STAFF_API_KEY` via `X-Support-API-Key` (failing closed with `503` when unconfigured), isolate blocking SQLite I/O via `anyio.to_thread.run_sync`, and keep the order database completely inaccessible to the public LLM.
 
 | Module | Responsibility |
 | --- | --- |
-| `daily_brew.api.main` | Application lifecycle, HTTP contract and response typing |
-| `daily_brew.core.config` | Immutable settings and precedence across environment, local file and defaults |
+| `daily_brew.api.main` | Application lifecycle, `/health` liveness, `/ready` readiness, and router registration |
+| `daily_brew.api.routes.chat` | `POST /api/v1/chat` transport, API key/rate-limit dependencies, and safe error mapping |
+| `daily_brew.api.routes.internal_support` | Protected `/api/v1/internal/*` staff endpoints and constant-time `X-Support-API-Key` auth |
+| `daily_brew.api.schemas.chat` | Pydantic v2 request/response and readiness validation contracts for chat |
+| `daily_brew.api.schemas.support` | Pydantic v2 contracts for internal order search, open tickets, drafts, and flags |
+| `daily_brew.api.services` | `BrewBuddyService` adapter over `chatbot.baseline.ask` and `SlidingWindowRateLimiter` |
+| `daily_brew.support.models` | Typed domain records, status constants, and canonical UTC timestamp helpers |
+| `daily_brew.support.repository` | Parameterized SQLite WAL persistence, non-redundant indexes, and query plans |
+| `daily_brew.support.replies` | Deterministic, grounded status reply templates (`sent=False`) |
+| `daily_brew.support.flags` | Strict 7-day delayed-shipment evaluator (requires `shipped_at`) |
+| `daily_brew.support.service` | Internal support orchestration for search, tickets, drafts, and flags |
+| `daily_brew.support.import_data` | Validated, single-transaction idempotent CSV-to-SQLite importer |
+| `daily_brew.support.cli` | Command-line and interactive support staff walkthrough tool |
+| `daily_brew.chatbot.retrieval` | Atomic chunk validation, FTS5/BM25, normalization, RRF, and CRAG-inspired gating |
+| `daily_brew.chatbot.verification` | Evidence-contract verification (`PASS`, `REVISE`, `ABSTAIN`) and optional LLM verifier |
+| `daily_brew.chatbot.response_repair` | Deterministic, evidence-bound serving repair for unsupported additions on `KB-009a`/`KB-010a` |
+| `daily_brew.chatbot.baseline` | RAG + verification + deterministic repair orchestration, single-pass correction, and CLI runner |
+| `daily_brew.core.config` | Immutable settings (`Settings`, `LLMSettings`, `APISettings`, `SupportSettings`) across env, `.env`, and defaults |
 | `daily_brew.core.logging` | JSON formatting and application-scoped stderr handler |
-| `tests/unit` | Configuration precedence, validation and log encoding |
-| `tests/integration` | HTTP contract through ASGI with application lifespan |
+| `tests/unit` | Configuration precedence, retrieval metrics, verification contracts, and Part C domain tests |
+| `tests/integration` | HTTP contract (`/health`, `/ready`, `/api/v1/chat`, `/api/v1/internal/*`), lifecycle, and CSV/CLI |
 
-## Planned boundaries
+## Boundaries and future work
 
-### Implemented chatbot baseline
+### Implemented chatbot baseline (Part B)
 
-From the repository root, the command-line entry point selects the live Groq adapter or the explicit offline fixture. For each question, `chatbot.knowledge` validates and serializes the complete ordered JSON array from disk. IDs identify independent entries, topics describe their subject and source distinguishes assignment facts from fictional additions. `chatbot.baseline.ask` builds a system prompt and invokes the same async provider protocol exactly once. The adapter sends the model ID and separate system/user messages to a fixed HTTPS endpoint, validates response content and token counts, and maps failures to safe error codes. The total request deadline is 30 seconds with zero retries.
+From the repository root, the command-line entry point selects the live Groq adapter or the explicit offline fixture. `chatbot.retrieval.KnowledgeRetriever` validates `kb/retrieval_metadata.json` against `kb/entries.json` (19 parent-verified chunks), builds a reusable in-memory SQLite FTS5 index (with a stdlib Okapi BM25 fallback), normalizes English/Hinglish queries, applies entity/intent metadata filters, fuses rankings with RRF (`k=60`), and gates output via a CRAG-inspired evaluator (`SUPPORTED`, `PARTIAL`, `UNSUPPORTED`). `chatbot.baseline.ask` abstains immediately on `UNSUPPORTED` queries or builds a grounded prompt with only the retrieved evidence and invokes the async provider protocol (`generate` for plain customer text, and optionally `generate_structured` with strict JSON Schema for `--verification llm`). `chatbot.verification` validates draft answers against deterministic evidence contracts (`PASS`, `REVISE`, `ABSTAIN`) independent of retrieval and provider transport, triggering deterministic serving repair (`response_repair`) when applicable or at most one targeted LLM correction pass and falling back safely on persistent failure. The adapter sends the model ID and separate system/user messages to a fixed HTTPS endpoint, validates response content and token counts, and maps failures to safe error codes. The total request deadline per call is 30 seconds with zero automatic retries.
 
-The evaluator runs this same path 15 times with one reusable HTTP client, measures each provider call with a monotonic clock and atomically replaces the completed report. The rubric stays outside the prompt. The current entry point is a local CLI; the HTTP application serves health independently of credentials.
+The evaluator runs cleanly with one reusable HTTP client, measures each call with a monotonic clock and atomically replaces the completed report. The rubric stays outside the prompt.
 
-### Future order support
+### Implemented internal order support (Part C)
 
-Brew Buddy will interpret customer questions. A knowledge module can supply approved support content. Order support will own order identities, lookup rules and persistence. The HTTP layer should call these services. The chatbot should request only the order information the caller is authorized to see through an order-service interface. Keep internal order actions behind a separate authenticated boundary.
+`daily_brew.support` owns internal order search, open-ticket aggregation, grounded reply-draft persistence, and operational flags over SQLite (`data/support.sqlite3`, imported from synthetic `data/orders.csv` and `data/tickets.csv`). `POST /api/v1/internal/orders/search`, `GET /api/v1/internal/tickets/open`, `GET /api/v1/internal/flags`, and `PUT /api/v1/internal/tickets/{ticket_id}/draft` enforce dedicated `SUPPORT_STAFF_API_KEY` authentication (`X-Support-API-Key`). Brew Buddy's public `/api/v1/chat` path has no access to internal order repositories.
 
-The stateless API can later run in multiple processes. Put durable order state in a shared store when persistence is required. Use async clients for network I/O, timeouts for external providers and separate workers for CPU-heavy or long-running ingestion if measurements justify them. Add a separate readiness check when external dependencies become necessary.
+### Future frontend, messaging, and horizontal scaling
+
+- Wait for the React design reference before adding a frontend or configuring origin-specific CORS.
+- Any future customer-facing order lookup must verify customer ownership before querying `SupportService`.
+- Move from WAL SQLite to PostgreSQL if deploying across multiple worker containers or high concurrent write volume, and keep outbound messaging (`email`/`WhatsApp`) or refund actions behind explicit human-staff confirmation.

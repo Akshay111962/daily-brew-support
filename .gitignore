@@ -11,7 +11,9 @@ __pycache__/
 *.key
 *.log
 *.sqlite*
-data/
+*.db
+data/*
+!data/*.csv
 dist/
 build/
 *.egg-info/
