@@ -1,13 +1,14 @@
 import asyncio
 import json
 import shutil
+import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, call
 
 import httpx
 import pytest
 
-from daily_brew.chatbot.__main__ import evaluate
+from daily_brew.chatbot.__main__ import evaluate, main
 from daily_brew.chatbot.provider import GroqProvider, MockProvider
 from daily_brew.core.config import BASELINE_MODEL, LLMSettings
 
@@ -40,6 +41,9 @@ def test_dataset_and_wire_contract(tmp_path, monkeypatch):
         rules, kb = system["content"].split("\n\nKnowledge base\n")
         assert [json.loads(line) for line in kb.splitlines()] == entries
         assert "Never give medical advice" in rules
+        assert "KB-003's food/medicine" in rules and "consulting their doctor" in rules
+        assert "claim to have performed a support action" in rules
+        assert "only the relevant facts explicitly stated" in rules
         assert "say you are not sure" in rules and "support team" in rules
         assert user == {"role": "user", "content": questions[len(seen)]}
         seen.append(user["content"])
@@ -108,3 +112,28 @@ def test_invalid_dataset_fails_before_results(tmp_path, monkeypatch, content):
     with pytest.raises(ValueError, match="15 distinct"):
         asyncio.run(evaluate(MockProvider(), BASELINE_MODEL, mock=True))
     assert not Path("results").exists()
+
+
+def test_custom_cli_output_preserves_baseline(tmp_path, monkeypatch):
+    for folder in ("eval", "kb"):
+        shutil.copytree(folder, tmp_path / folder)
+    monkeypatch.chdir(tmp_path)
+    Path("results").mkdir()
+    baseline = Path("results/results_baseline.json")
+    baseline.write_bytes(b"frozen evidence")
+    candidate = Path("results/custom.json")
+    monkeypatch.setattr(
+        sys, "argv", ["chatbot", "--evaluate", "--mock", "--output", str(candidate)]
+    )
+    with pytest.raises(SystemExit) as stopped:
+        main()
+    assert stopped.value.code == 0
+    report = json.loads(candidate.read_text(encoding="utf-8"))
+    assert report["mode"] == "mock" and len(report["records"]) == 15
+    assert baseline.read_bytes() == b"frozen evidence"
+
+
+@pytest.mark.parametrize("output", ["results/results_baseline.json", "other.json"])
+def test_mock_rejects_unsafe_output(output):
+    with pytest.raises(ValueError, match="--output"):
+        asyncio.run(evaluate(MockProvider(), BASELINE_MODEL, True, Path(output)))

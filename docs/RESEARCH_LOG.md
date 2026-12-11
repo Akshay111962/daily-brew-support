@@ -1,5 +1,13 @@
 # Engineering research
 
+## Grounded support answers — 11 December 2026
+
+Groq recommends specifying the task, evidence and constraints clearly. Its GPT-OSS reasoning controls are separate request parameters. Keep those fixed and change only the system instructions. GPT-OSS supports instruction following; its model card does not establish accuracy on Daily Brew support cases. [Groq prompting](https://console.groq.com/docs/prompting) · [Groq reasoning](https://console.groq.com/docs/reasoning) · [GPT-OSS model card](https://openai.com/index/gpt-oss-model-card/)
+
+Use the existing system/user roles to express instruction priority and the existing Knowledge base heading to delimit the supplied records. Tell the assistant to use only relevant, explicit facts and to apply the complete KB-003 policy. This keeps the source of the policy in one place. Few-shot answers would add repeated tokens and could teach the exact test questions. Retrieval would change which facts are available, making it harder to isolate the effect of the instructions. [Prompt engineering](https://developers.openai.com/api/docs/guides/prompt-engineering)
+
+Verify the outbound instruction contract offline, then grade one live response per frozen question on meaning. Track each previous pass separately so a higher aggregate cannot hide a regression. Short prompts and a fixed evaluation set make this comparison inexpensive, but fresh cases are needed to test generalization. [Evaluation best practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices)
+
 ## Live baseline measurement — 11 December 2026
 
 Groq's current production catalog lists `openai/gpt-oss-20b` with a 131,072-token context window and 65,536 maximum output tokens. The current model card quotes USD per million tokens of $0.17 for uncached input, $0.09 for cached input and $0.36 for output. The benchmark retains its own 2,048 completion-token cap. [Model card](https://console.groq.com/docs/model/openai/gpt-oss-20b?ref=benchmark) · [Production catalog](https://console.groq.com/docs/models)
