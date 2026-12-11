@@ -1,0 +1,20 @@
+[project]
+name = "daily-brew"
+version = "0.1.0"
+description = "Daily Brew customer support API"
+requires-python = ">=3.13,<3.14"
+dependencies = ["fastapi", "uvicorn", "python-dotenv"]
+
+[dependency-groups]
+dev = ["pytest", "httpx", "ruff"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "--strict-markers"
+
+[tool.ruff]
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
