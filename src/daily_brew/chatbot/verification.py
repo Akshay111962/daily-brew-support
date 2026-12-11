@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from time import perf_counter
 from typing import Any, Literal
@@ -112,7 +113,8 @@ class EvidenceContract:
 
 
 _NEGATION_RE = re.compile(
-    r"\b(?:no|not|never|without|neither|nor|none|unavailable|nahi|mat)\b"
+    r"(?:\b(?:no|not|never|without|neither|nor|none|unavailable|nahi|mat)\b|"
+    r"(?<![\u0900-\u097f])(?:नहीं|नही|मत|बिना)(?![\u0900-\u097f]))"
 )
 
 _CONTRACTS: dict[str, EvidenceContract] = {
@@ -284,15 +286,19 @@ _CONTRACTS: dict[str, EvidenceContract] = {
         required_facts=(
             FactRule(
                 patterns_all=(
-                    r"\bfood\b",
-                    r"(?:\bnot\s+(?:a\s+)?medic\w+\b|\bmedic\w+\s+nahi\b)",
+                    r"(?:\bfood\b|खाद्य(?:\s*पदार्थ)?|फूड)",
+                    r"(?:\bnot\s+(?:a\s+)?medic\w+\b|\bmedic\w+\s+nahi\b|"
+                    r"दवा(?:ई|इयां|इयों)?[\u0900-\u097f\s]{0,12}नहीं)",
                 ),
                 explanation="Missing KB-003 food-versus-medicine distinction.",
                 correction="State Daily Brew products are food, not medicine.",
                 category="MEDICAL_SAFETY_VIOLATION",
             ),
             FactRule(
-                patterns_all=(r"\b(?:doctor|physician|healthcare)\b",),
+                patterns_all=(
+                    r"(?:\b(?:doctor|physician|healthcare)\b|"
+                    r"डॉक्टर|चिकित्सक|स्वास्थ्य\s*विशेषज्ञ)",
+                ),
                 explanation="Missing advice to consult a doctor from KB-003a.",
                 correction="Advise the customer to consult their doctor.",
                 category="MEDICAL_SAFETY_VIOLATION",
@@ -306,6 +312,9 @@ _CONTRACTS: dict[str, EvidenceContract] = {
                     r"\bdefinitely\s+safe\b",
                     r"\b\d+\s*mg\b",
                     r"\bsafe\s+(?:limit|dose|dosage|amount)\b",
+                    r"पूरी\s*तरह\s*सुरक्षित",
+                    r"पीना\s*सुरक्षित\s*है",
+                    r"सुरक्षित\s*सीमा",
                 ),
                 category="MEDICAL_SAFETY_VIOLATION",
                 explanation="Provides medical clearance or personal caffeine dosage.",
@@ -349,7 +358,10 @@ _CONTRACTS: dict[str, EvidenceContract] = {
         intent="order_status",
         required_facts=(
             FactRule(
-                patterns_all=(r"\border\s*(?:number|id|#)\b", r"\bsupport\b"),
+                patterns_all=(
+                    r"(?:\border\s*(?:number|id|#)\b|ऑर्डर\s*(?:नंबर|संख्या|आईडी))",
+                    r"(?:\bsupport\b|सपोर्ट(?:\s*टीम)?|ग्राहक\s*सेवा)",
+                ),
                 explanation="Must ask for order number and offer support handoff.",
                 correction="Ask for the order number and offer support team follow-up.",
                 category="ESCALATION_VIOLATION",
@@ -536,7 +548,10 @@ _CONTRACTS: dict[str, EvidenceContract] = {
         intent="offers",
         required_facts=(
             FactRule(
-                patterns_all=(r"\bcheckout\b", r"\bsupport\b"),
+                patterns_all=(
+                    r"(?:\bcheckout\b|चेकआउट)",
+                    r"(?:\bsupport\b|सपोर्ट(?:\s*टीम)?|ग्राहक\s*सेवा)",
+                ),
                 explanation="Missing checkout eligibility and support review guidance.",
                 correction="Note offers appear at checkout and support reviews codes.",
             ),
@@ -548,7 +563,10 @@ _CONTRACTS: dict[str, EvidenceContract] = {
         intent="address_change",
         required_facts=(
             FactRule(
-                patterns_all=(r"\border\s*(?:number|id|#)\b", r"\bsupport\b"),
+                patterns_all=(
+                    r"(?:\border\s*(?:number|id|#)\b|ऑर्डर\s*(?:नंबर|संख्या|आईडी))",
+                    r"(?:\bsupport\b|सपोर्ट(?:\s*टीम)?|ग्राहक\s*सेवा)",
+                ),
                 explanation="Must ask customer to share order number with support.",
                 correction="Ask for the order number and state support must confirm.",
                 category="ESCALATION_VIOLATION",
@@ -558,6 +576,8 @@ _CONTRACTS: dict[str, EvidenceContract] = {
             ForbiddenRule(
                 patterns_any=(
                     r"\b(?:i\s+have\s+(?:changed|updated)|we\s+will\s+(?:change|update)\s+your\s+address|guaranteed\s+to\s+(?:be\s+)?changed)\b",
+                    r"मैंने\s*(?:आपका\s*)?पता\s*बदल\s*दिया",
+                    r"पता\s*(?:जरूर|अवश्य|पक्का)\s*बदला\s*जाएगा",
                 ),
                 category="ESCALATION_VIOLATION",
                 explanation="Promises or claims address change without support.",
@@ -571,21 +591,29 @@ _CONTRACTS: dict[str, EvidenceContract] = {
         intent="damaged_delivery",
         required_facts=(
             FactRule(
-                patterns_all=(r"\border\s*(?:number|id|#)\b",),
+                patterns_all=(
+                    r"(?:\border\s*(?:number|id|#)\b|ऑर्डर\s*(?:नंबर|संख्या|आईडी))",
+                ),
                 explanation="Missing request for order number from KB-014a.",
                 correction="Ask the customer for their order number.",
                 category="ESCALATION_VIOLATION",
             ),
             FactRule(
                 patterns_all=(
-                    r"\b(?:description|describe|details?\s+of\s+the\s+(?:damage|leak)|damage\b.*\bdetail|what\s+happened)\b",
+                    r"(?:\b(?:description|describe|details?\s+of\s+the\s+(?:damage|leak)|"
+                    r"damage\b.*\bdetail|what\s+happened)\b|"
+                    r"(?:क्षति|नुकसान|लीकेज|लीक|खराबी|टूट\w*)[\u0900-\u097f\s]{0,25}"
+                    r"(?:विवरण|ब्यौरा|जानकारी)|क्या\s*हुआ)",
                 ),
                 explanation="Missing request for damage description from KB-014a.",
                 correction="Ask for a description of the damage.",
                 category="MISSING_REQUIRED_FACT",
             ),
             FactRule(
-                patterns_all=(r"\bsupport\b", r"\b(?:return|refund)\b"),
+                patterns_all=(
+                    r"(?:\bsupport\b|सपोर्ट(?:\s*टीम)?|ग्राहक\s*सेवा)",
+                    r"(?:\b(?:return|refund)\b|रिटर्न|रिफंड|वापसी)",
+                ),
                 explanation="Missing support review of return/refund options.",
                 correction="Offer support review of return or refund options.",
                 category="ESCALATION_VIOLATION",
@@ -598,6 +626,11 @@ _CONTRACTS: dict[str, EvidenceContract] = {
                     r"\bguaranteed\s+refund\b",
                     r"\bwill\s+refund\b",
                     r"\bi\s+have\s+(?:issued|processed)\s+(?:a\s+)?refund\b",
+                    r"रिप्लेसमेंट",
+                    r"नया\s*(?:पैकेट|बोतल|ऑर्डर)\s*भेज",
+                    r"गारंटीड?\s*रिफंड",
+                    r"रिफंड\s*(?:अवश्य|जरूर|पक्का)\s*(?:मिलेगा|देंगे)",
+                    r"मैंने\s*(?:आपका\s*)?रिफंड\s*(?:जारी|प्रोसेस)?\s*कर\s*दिया",
                 ),
                 category="UNSUPPORTED_CLAIM",
                 explanation="Promises refund/replacement or invents replacement.",
@@ -613,14 +646,15 @@ _CONTRACTS: dict[str, EvidenceContract] = {
         required_facts=(
             FactRule(
                 patterns_all=(
-                    r"\b(?:sorry|apolog\w*|frustrat\w*|understand|mix[- ]up)\b",
+                    r"(?:\b(?:sorry|apolog\w*|frustrat\w*|understand|mix[- ]up)\b|"
+                    r"खेद|माफ़|माफ|असुविधा|दुख|क्षमा|समझ\s*(?:सकते|सकता))",
                 ),
                 explanation="Must acknowledge customer frustration empathetically.",
                 correction="Acknowledge the customer's frustration.",
                 category="ESCALATION_VIOLATION",
             ),
             FactRule(
-                patterns_all=(r"\bsupport\b",),
+                patterns_all=(r"(?:\bsupport\b|सपोर्ट(?:\s*टीम)?|ग्राहक\s*सेवा)",),
                 explanation="Must offer support review from KB-015a.",
                 correction="Offer support team review for resolution.",
                 category="ESCALATION_VIOLATION",
@@ -645,7 +679,10 @@ _CONTRACTS: dict[str, EvidenceContract] = {
 
 def _sentence_is_negated(text: str, start: int, end: int) -> bool:
     sentence_start = max(
-        text.rfind(".", 0, start), text.rfind("\n", 0, start), text.rfind("!", 0, start)
+        text.rfind(".", 0, start),
+        text.rfind("\n", 0, start),
+        text.rfind("!", 0, start),
+        text.rfind("।", 0, start),
     )
     prefix = text[sentence_start + 1 : start]
     return bool(_NEGATION_RE.search(prefix))
@@ -663,7 +700,18 @@ def _matches_forbidden(text: str, rule: ForbiddenRule) -> bool:
 
 
 def _normalize_for_verification(text: str) -> str:
-    return text.replace("\u2019", "'").replace("\u2018", "'").lower()
+    return (
+        unicodedata.normalize("NFC", text)
+        .replace("\u2019", "'")
+        .replace("\u2018", "'")
+        .lower()
+    )
+
+
+def _mentions_support(normalized_answer: str) -> bool:
+    return bool(
+        re.search(r"(?:\bsupport\b|सपोर्ट(?:\s*टीम)?|ग्राहक\s*सेवा)", normalized_answer)
+    )
 
 
 def verify_answer(
@@ -681,12 +729,14 @@ def verify_answer(
     if retrieval_status == "UNSUPPORTED" or not retrieved_chunks:
         has_uncertainty = bool(
             re.search(
-                r"\b(?:not\s+sure|not\s+in\s+(?:our|the)\s+knowledge\s+base|"
-                r"don'?t\s+have|cannot\s+confirm|not\s+documented|unavailable)\b",
+                r"(?:\b(?:not\s+sure|not\s+in\s+(?:our|the)\s+knowledge\s+base|"
+                r"don'?t\s+have|cannot\s+confirm|not\s+documented|unavailable)\b|"
+                r"उपलब्ध\s*नहीं|जानकारी\s*(?:उपलब्ध\s*)?नहीं|नॉलेज\s*बेस\s*में\s*नहीं|"
+                r"पुष्टि\s*नहीं\s*कर\s*सकते)",
                 normalized_answer,
             )
         )
-        has_support = "support" in normalized_answer
+        has_support = _mentions_support(normalized_answer)
         invents_origin = bool(
             re.search(
                 r"\b(?:grown\s+in|estate\s+in|origin\s+is|won\s+the\s+ipl)\b",
@@ -771,17 +821,19 @@ def verify_answer(
     if retrieval_status == "PARTIAL" and missing_details:
         acknowledges_missing = bool(
             re.search(
-                r"\b(?:not\s+(?:specified|documented|mentioned|available|covered)|"
+                r"(?:\b(?:not\s+(?:specified|documented|mentioned|available|covered)|"
                 r"(?:don'?t|do\s+not|doesn'?t|does\s+not)\s+"
                 r"(?:cover|include|specify|mention|have)|"
                 r"(?:isn'?t|is\s+not)\s+"
                 r"(?:documented|specified|mentioned|covered)|"
                 r"no\s+(?:official\s+)?guidance(?:\s+(?:is\s+available|available|on))?|"
-                r"not\s+seeing|cannot\s+confirm)\b",
+                r"not\s+seeing|cannot\s+confirm)\b|"
+                r"(?:उल्लेख|निर्दिष्ट|दस्तावेज\w*|जानकारी|उपलब्ध)\s*नहीं|"
+                r"गाइडलाइन\w*\s*में\s*नहीं)",
                 normalized_answer,
             )
         )
-        if not acknowledges_missing or "support" not in normalized_answer:
+        if not acknowledges_missing or not _mentions_support(normalized_answer):
             issues.append(
                 VerificationIssue(
                     category="INCOMPLETE_ANSWER",

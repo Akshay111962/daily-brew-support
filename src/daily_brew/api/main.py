@@ -6,13 +6,15 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from daily_brew.api.routes import chat_router
+from daily_brew.api.routes import chat_router, internal_support_router
 from daily_brew.api.schemas import ReadinessResponse
 from daily_brew.api.services import BrewBuddyService, SlidingWindowRateLimiter
 from daily_brew.chatbot.provider import GroqProvider
 from daily_brew.chatbot.retrieval import KnowledgeRetriever
-from daily_brew.core.config import APISettings, LLMSettings, Settings
+from daily_brew.core.config import APISettings, LLMSettings, Settings, SupportSettings
 from daily_brew.core.logging import configure_logging
+from daily_brew.support.repository import SupportRepository
+from daily_brew.support.service import SupportService
 
 
 @asynccontextmanager
@@ -20,6 +22,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = Settings.load()
     logger = configure_logging(settings.log_level)
     api_settings = APISettings.load()
+    support_settings = SupportSettings.load()
     http_client = httpx.AsyncClient(
         trust_env=False,
         limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
@@ -27,8 +30,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     retriever: KnowledgeRetriever | None = None
     chat_service: BrewBuddyService | None = None
+    support_service: SupportService | None = None
     chatbot_ready = False
     readiness_reason: str | None = None
+
+    try:
+        support_repo = SupportRepository(support_settings.db_path)
+        support_repo.initialize()
+        support_service = SupportService(support_repo)
+    except OSError:
+        logger.error("Internal support storage initialization failed")
 
     try:
         retriever = KnowledgeRetriever()
@@ -49,10 +60,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     app.state.settings = settings
     app.state.api_settings = api_settings
+    app.state.support_settings = support_settings
     app.state.logger = logger
     app.state.http_client = http_client
     app.state.retriever = retriever
     app.state.chat_service = chat_service
+    app.state.support_service = support_service
     app.state.chatbot_ready = chatbot_ready
     app.state.readiness_reason = readiness_reason
     app.state.rate_limiter = SlidingWindowRateLimiter(
@@ -71,6 +84,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="Daily Brew", lifespan=lifespan)
 app.include_router(chat_router)
+app.include_router(internal_support_router)
 
 
 @app.get("/health")

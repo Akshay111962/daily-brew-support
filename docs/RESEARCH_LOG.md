@@ -1,5 +1,20 @@
 # Engineering research
 
+## SQLite indexing, WAL concurrency, and FastAPI internal security — 12 December 2026
+
+Researched official FastAPI, Python `sqlite3`, and SQLite documentation before designing Part C (internal order tracking, ticket management, and 100k-row scalability):
+
+- **Sources**: [FastAPI dependencies](https://fastapi.tiangolo.com/tutorial/dependencies/), [FastAPI security reference](https://fastapi.tiangolo.com/reference/security/), [SQLite query planner](https://www.sqlite.org/queryplanner.html), [EXPLAIN QUERY PLAN](https://www.sqlite.org/eqp.html), [SQLite WAL mode](https://www.sqlite.org/wal.html), [Python 3 sqlite3 docs](https://docs.python.org/3/library/sqlite3.html).
+- **Runtime environment observed**: Python 3.13.5 ships SQLite `3.49.1` with `sqlite3.threadsafety == 3`.
+- **Persistence alternatives compared**:
+  - *A. CSV-only scan on every request*: Zero setup cost, but O(N) linear scan degrades at 100,000 orders, lacks transactional draft writes/updates, and forces full file rewrites to persist reply drafts. Rejected for production/100k scale.
+  - *B. Local SQLite (`sqlite3`) with B-tree composite indexes + WAL mode (selected)*: Standard-library only (zero new dependencies), supports `PRIMARY KEY` uniqueness, foreign keys (`PRAGMA foreign_keys = ON`), single-transaction CSV import, and microsecond-to-sub-millisecond indexed lookups (`O(log N)`) at both ~1,000 and 100,000 rows.
+  - *C. External PostgreSQL*: Essential when scaling to multi-instance horizontal web deployments, high concurrent write throughput, or strict network-isolated DB tiers, but over-engineered for a single-host internal support tool with ~1,000–100,000 rows. Documented as the future production migration path when concurrent multi-writer load or external hosting justifies it.
+- **SQLite connection, WAL, and index choices**:
+  - Because FastAPI runs sync handlers/blocking I/O in AnyIO worker threads and Python `with sqlite3.connect(...) as conn:` only manages transactions (not closing the connection), `SupportRepository` opens a short-lived connection per operation (`contextlib.closing`, `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`), initializes WAL mode (`PRAGMA journal_mode = WAL`) on file-backed DB creation, and uses `anyio.to_thread.run_sync` when invoked from async FastAPI routes.
+  - **Avoiding redundant indexes**: SQLite automatically creates unique B-tree indexes for `TEXT PRIMARY KEY` (`orders.order_id`, `tickets.ticket_id`), and composite leftmost prefixes cover leading-column lookups. Therefore `idx_orders_awb ON orders(awb)` (`WHERE awb IS NOT NULL`), `idx_orders_customer_created ON orders(customer_phone, created_at DESC, order_id DESC)`, `idx_orders_status_shipped ON orders(status, shipped_at)`, `idx_tickets_customer_status_created ON tickets(customer_phone, status, created_at DESC)`, and `idx_tickets_status_created ON tickets(status, created_at DESC, ticket_id DESC)` provide full coverage without duplicate single-column indexes or temporary `ORDER BY` B-tree sorts.
+- **Staff endpoint authentication & privacy**: Use FastAPI `APIKeyHeader(name="X-Support-API-Key", auto_error=False)` with `Security(...)`, `hmac.compare_digest` against dedicated `SUPPORT_STAFF_API_KEY`, and fail closed (`503` if staff auth is unconfigured; `401` if missing/invalid), completely separate from public `DAILY_BREW_API_KEY` and never connected to Brew Buddy's LLM path.
+
 ## Deterministic serving repair and Hinglish completeness — 11 December 2026
 
 Reviewed official Groq, OpenAI, and code-mixed RAG verification practices to fix `H03` (Hinglish Original cold brew serving) without adding LLM calls or weakening verification:

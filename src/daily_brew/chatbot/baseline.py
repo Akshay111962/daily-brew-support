@@ -109,6 +109,7 @@ class Result:
     repair_attempted: bool = False
     repair_succeeded: bool = False
     repair_latency_ms: float | None = None
+    correction_error: str | None = None
 
 
 def _build_system_prompt(evidence_text: str, missing_details: tuple[str, ...]) -> str:
@@ -411,6 +412,7 @@ async def ask(
     corr_attempted = False
     corr_ms = 0.0
     corr_usage: Usage | None = None
+    corr_error: str | None = None
     det_ms_total = det_ms1
     llm_ver_ms_total = llm_ver_ms1
     v_usage2: Usage | None = None
@@ -457,8 +459,11 @@ async def ask(
             c_start = perf_counter()
             try:
                 c_reply = await provider.generate(model, system, corr_prompt)
-            except ProviderError:
+            except ProviderError as exc:
                 corr_ms = (perf_counter() - c_start) * 1000
+                corr_error = str(exc) or "provider_error"
+                if exc.usage is not None:
+                    corr_usage = exc.usage
                 final_answer = _safe_fallback_for(
                     retrieval.status, chunk_ids, ver1.issues
                 )
@@ -582,4 +587,5 @@ async def ask(
         repair_attempted=repair_attempted,
         repair_succeeded=repair_succeeded,
         repair_latency_ms=repair_latency_ms,
+        correction_error=corr_error,
     )

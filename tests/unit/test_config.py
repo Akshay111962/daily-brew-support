@@ -1,6 +1,6 @@
 import pytest
 
-from daily_brew.core.config import APISettings, Settings
+from daily_brew.core.config import APISettings, Settings, SupportSettings
 
 
 def test_default_level(tmp_path, monkeypatch):
@@ -41,3 +41,25 @@ def test_api_settings_defaults_and_validation(tmp_path, monkeypatch):
     monkeypatch.setenv("DAILY_BREW_RATE_LIMIT_PER_MINUTE", "0")
     with pytest.raises(ValueError, match="DAILY_BREW_RATE_LIMIT_PER_MINUTE"):
         APISettings.load(env_file)
+
+
+def test_support_settings_defaults_and_repr_hides_key(tmp_path, monkeypatch):
+    for key in (
+        "SUPPORT_STAFF_API_KEY",
+        "DAILY_BREW_SUPPORT_DB_PATH",
+        "DAILY_BREW_ORDERS_CSV_PATH",
+        "DAILY_BREW_TICKETS_CSV_PATH",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text("SUPPORT_STAFF_API_KEY=  \n", encoding="utf-8")
+    defaults = SupportSettings.load(env_file)
+    assert defaults.staff_api_key is None
+    assert str(defaults.db_path).endswith("support.sqlite3")
+
+    monkeypatch.setenv("SUPPORT_STAFF_API_KEY", "staff-only-secret")
+    monkeypatch.setenv("DAILY_BREW_SUPPORT_DB_PATH", str(tmp_path / "custom.sqlite3"))
+    loaded = SupportSettings.load(env_file)
+    assert loaded.staff_api_key == "staff-only-secret"
+    assert loaded.db_path == tmp_path / "custom.sqlite3"
+    assert "staff-only-secret" not in repr(loaded)

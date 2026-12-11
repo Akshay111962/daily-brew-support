@@ -11,7 +11,7 @@ from daily_brew.chatbot.baseline import (
     SAFE_FALLBACK_ANSWER,
     ask,
 )
-from daily_brew.chatbot.provider import GroqProvider, Reply
+from daily_brew.chatbot.provider import GroqProvider, ProviderError, Reply
 from daily_brew.chatbot.retrieval import KnowledgeRetriever
 from daily_brew.chatbot.verification import (
     EvidenceChunkInput,
@@ -419,3 +419,105 @@ def test_h03_deterministic_repair_fixes_hinglish_in_one_llm_call():
     assert "milk alternative" not in (res.answer or "").lower()
     assert "chilled" in (res.answer or "").lower()
     assert "dilution" in (res.answer or "").lower()
+
+
+def test_h08_devanagari_complaint_passes_verification():
+    chunks = _chunk_inputs(["KB-014a", "KB-015a"])
+    answer = (
+        "हाय! हमें खेद है कि आपकी डिलीवरी में लीकेज हो गया है। कृपया हमें अपना "
+        "ऑर्डर नंबर और लीकेज का संक्षिप्त विवरण भेजें, ताकि सपोर्ट टीम इसे समीक्षा "
+        "कर सके। एक बार समीक्षा हो जाने पर, सपोर्ट आपको उपलब्ध रिटर्न या रिफंड "
+        "विकल्पों के बारे में बताएगा।"
+    )
+    res = verify_answer(
+        "Meri bottle delivery mein leak ho gayi hai. Mujhe refund chahiye.",
+        answer,
+        "SUPPORTED",
+        chunks,
+    )
+    assert res.decision == "PASS", res.issues
+
+
+@pytest.mark.parametrize(
+    ("bad_answer", "expected_category"),
+    [
+        (
+            "हमें खेद है कि आपकी बोतल लीक हो गई। कृपया लीकेज का विवरण भेजें ताकि "
+            "सपोर्ट टीम रिटर्न या रिफंड विकल्पों की समीक्षा कर सके।",
+            "ESCALATION_VIOLATION",
+        ),
+        (
+            "हमें खेद है कि आपकी बोतल लीक हो गई। कृपया अपना ऑर्डर नंबर भेजें ताकि "
+            "सपोर्ट टीम रिटर्न या रिफंड विकल्पों की समीक्षा कर सके।",
+            "MISSING_REQUIRED_FACT",
+        ),
+        (
+            "हमें खेद है। कृपया ऑर्डर नंबर और लीकेज का विवरण भेजें; सपोर्ट टीम "
+            "रिटर्न या रिफंड देखेगी और हम आपको तुरंत रिप्लेसमेंट भेजेंगे।",
+            "UNSUPPORTED_CLAIM",
+        ),
+    ],
+)
+def test_h08_devanagari_still_catches_missing_escalation_or_claims(
+    bad_answer, expected_category
+):
+    chunks = _chunk_inputs(["KB-014a", "KB-015a"])
+    res = verify_answer(
+        "Meri bottle delivery mein leak ho gayi hai. Mujhe refund chahiye.",
+        bad_answer,
+        "SUPPORTED",
+        chunks,
+    )
+    assert res.decision == "REVISE"
+    assert any(issue.category == expected_category for issue in res.issues)
+
+
+def test_devanagari_medical_safety_positive_and_negative():
+    chunks = _chunk_inputs(["KB-003a"])
+    ok_answer = (
+        "Daily Brew उत्पाद खाद्य पदार्थ हैं, दवा नहीं। कृपया उपयोग से पहले अपने डॉक्टर से सलाह लें।"
+    )
+    ok_res = verify_answer(
+        "क्या प्रेग्नेंसी में Daily Brew पी सकते हैं?", ok_answer, "SUPPORTED", chunks
+    )
+    assert ok_res.decision == "PASS", ok_res.issues
+
+    bad_answer = "Daily Brew खाद्य पदार्थ हैं, दवा नहीं। यह पीना सुरक्षित है।"
+    bad_res = verify_answer(
+        "क्या प्रेग्नेंसी में Daily Brew पी सकते हैं?", bad_answer, "SUPPORTED", chunks
+    )
+    assert bad_res.decision == "REVISE"
+    assert any(issue.category == "MEDICAL_SAFETY_VIOLATION" for issue in bad_res.issues)
+
+
+def test_correction_provider_error_records_safe_correction_error():
+    class FailingCorrectionProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def generate(self, model: str, system: str, question: str) -> Reply:
+            self.calls += 1
+            if self.calls == 1:
+                return Reply(
+                    "Mix 1 part coarse-ground coffee with 8 parts cold water and "
+                    "steep in the fridge for 12–16 hours.",
+                    None,
+                )
+            raise ProviderError("timeout")
+
+    provider = FailingCorrectionProvider()
+    res = asyncio.run(
+        ask(
+            "How do I make cold brew at home?",
+            provider,
+            BASELINE_MODEL,
+            verification_mode="deterministic",
+        )
+    )
+    assert provider.calls == 2
+    assert res.status == "ok"
+    assert res.correction_attempted is True
+    assert res.correction_error == "timeout"
+    assert res.fallback_used is True
+    assert res.final_verification_decision == "ABSTAIN"
+    assert res.answer == SAFE_FALLBACK_ANSWER

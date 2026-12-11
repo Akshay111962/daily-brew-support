@@ -1,6 +1,6 @@
 # Daily Brew
 
-Daily Brew is a software engineering take-home project for a coffee business. Part B includes the Brew Buddy command-line chatbot, FastAPI HTTP chatbot API (`POST /api/v1/chat`, `GET /ready`), and evaluation datasets. The FastAPI `/health` endpoint checks process liveness independently of LLM credentials. Part C order lookup, persistence and the frontend are future work.
+Daily Brew is a Python 3.13 / FastAPI project with two domain workflows: Part B (**Brew Buddy** customer-support RAG chatbot via CLI and `POST /api/v1/chat`) and Part C (**Internal Order Tracking & Ticket Management** for support staff via CLI and protected `/api/v1/internal/*` endpoints). The FastAPI `/health` endpoint checks process liveness independently of LLM credentials. Persistence and frontend UI wait for dedicated follow-up phases.
 
 ## Run locally on Windows
 
@@ -15,20 +15,64 @@ python -m venv .tools
 
 Visit [the health endpoint](http://127.0.0.1:8000/health) for `{"status":"ok"}` and [the readiness endpoint](http://127.0.0.1:8000/ready) for chatbot readiness (`200` when configured, `503` when `LLM_API_KEY` or KB files are unavailable). The [interactive API docs](http://127.0.0.1:8000/docs) describe `/health`, `/ready`, and `POST /api/v1/chat`. Stop the server with Ctrl+C.
 
-Configuration is optional for `/health`. To customize logging, copy `.env.example` to `.env` and set `DAILY_BREW_LOG_LEVEL` (DEBUG, INFO, WARNING, ERROR, CRITICAL). For `POST /api/v1/chat`, configure `LLM_API_KEY`; optionally set `DAILY_BREW_API_KEY` (required via `X-API-Key` or `Authorization: Bearer` when set; unconfigured deployments block non-loopback callers with `403`) and `DAILY_BREW_RATE_LIMIT_PER_MINUTE` (default `30`). Application lifecycle events and chat metadata use JSON logs without logging secrets or message bodies. Uvicorn manages its own server and access logs.
+Configuration is optional for `/health`. To customize logging, copy `.env.example` to `.env` and set `DAILY_BREW_LOG_LEVEL` (DEBUG, INFO, WARNING, ERROR, CRITICAL). For `POST /api/v1/chat`, configure `LLM_API_KEY`; optionally set `DAILY_BREW_API_KEY` (required via `X-API-Key` or `Authorization: Bearer` when set; unconfigured deployments block non-loopback callers with `403`) and `DAILY_BREW_RATE_LIMIT_PER_MINUTE` (default `30`). For Part C `/api/v1/internal/*` endpoints, set `SUPPORT_STAFF_API_KEY` (sent via `X-Support-API-Key`; endpoints fail closed with `503` when unset). Application lifecycle events and operational metadata use JSON logs without logging secrets, phone numbers, or message bodies. Uvicorn manages its own server and access logs.
 
 ## Verify a checkout
 
 Run the following from the repository root after syncing the locked environment.
 
 ```powershell
-.\.venv\Scripts\python -m pytest
+.\.venv\Scripts\python -m pytest -W error
 .\.venv\Scripts\ruff check .
 .\.venv\Scripts\ruff format --check .
 git diff --check
 ```
 
-See the [architecture](docs/architecture.md), [research and trade-offs](docs/RESEARCH_LOG.md) and [contributor instructions](AGENTS.md).
+See the [architecture](docs/architecture.md), [research and trade-offs](docs/RESEARCH_LOG.md), [Part C engineering report](docs/part-c-order-tracking.md), and [contributor instructions](AGENTS.md).
+
+## Internal order tracking and ticket tools (Part C)
+
+All generated data beyond the 4 sample orders (`DB10231`–`DB10234`) and 2 sample tickets (`T501`–`T502`) is **synthetic** (`seed=20261212`); never place real customer records in Git. The local SQLite database (`data/support.sqlite3`) stays Git-ignored while CSV source fixtures live under `data/`.
+
+```powershell
+$env:PYTHONPATH = "src"
+# 1. Generate 1,000 orders + 120 tickets (use --force to regenerate existing CSVs)
+.\.venv\Scripts\python scripts/generate_support_data.py --force
+
+# 2. Initialize SQLite WAL schema and idempotently import CSVs
+.\.venv\Scripts\python -m daily_brew.support.import_data
+
+# 3. Run the internal support CLI (or omit subcommand for interactive menu)
+.\.venv\Scripts\python -m daily_brew.support.cli search --query 9876500011
+.\.venv\Scripts\python -m daily_brew.support.cli tickets --limit 10
+.\.venv\Scripts\python -m daily_brew.support.cli draft --ticket-id T501 --text "Checked your packed order."
+.\.venv\Scripts\python -m daily_brew.support.cli flags --as-of 2026-12-12T00:00:00Z
+```
+
+Start FastAPI and query protected internal routes with `SUPPORT_STAFF_API_KEY` set:
+
+```powershell
+$env:SUPPORT_STAFF_API_KEY = "replace-with-staff-secret"
+.\.venv\Scripts\python -m uvicorn daily_brew.api.main:app --app-dir src --host 127.0.0.1
+```
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8000/api/v1/internal/orders/search `
+  -H "Content-Type: application/json" -H "X-Support-API-Key: replace-with-staff-secret" `
+  -d '{"query":"DB10231","limit":20,"offset":0}'
+
+curl.exe -H "X-Support-API-Key: replace-with-staff-secret" `
+  "http://127.0.0.1:8000/api/v1/internal/tickets/open?limit=10"
+
+curl.exe -H "X-Support-API-Key: replace-with-staff-secret" `
+  "http://127.0.0.1:8000/api/v1/internal/flags?as_of=2026-12-12T00:00:00Z"
+
+curl.exe -X PUT http://127.0.0.1:8000/api/v1/internal/tickets/T501/draft `
+  -H "Content-Type: application/json" -H "X-Support-API-Key: replace-with-staff-secret" `
+  -d '{"draft_text":"Saved for review; not sent."}'
+```
+
+**100,000-order SQLite benchmark**: Running `scripts/benchmark_sqlite_100k.py` (`N=200` per lookup type, `24.97 MB` temporary WAL DB, `3,743.01 ms` build+index+`ANALYZE`) measured `0.1358 ms` mean (`0.0397 ms` median, `0.3106 ms` P95) for newest-first customer order queries on a warm connection, and `5.8032 ms` / `5.5308 ms` / `11.1119 ms` mean (`8.1777 ms` / `6.7410 ms` / `23.4000 ms` P95) end-to-end across per-operation `SupportRepository.search_orders` calls (`phone` / `order_id` / `awb`). `EXPLAIN QUERY PLAN` confirms index lookups without table scans or temporary sort B-trees. SQLite remains suitable at 1 lakh orders for single-host support workloads; migrate to PostgreSQL when horizontal multi-instance hosting or high concurrent write throughput is needed.
 
 ## Ask Brew Buddy and evaluate answers
 
