@@ -1,5 +1,7 @@
 # Daily Brew
 
+[SQLite backup and recovery](docs/database-backup-recovery.md) · [Prompt 13 release gates](docs/prompt13-deployment-verification.md)
+
 [Production deployment and rollback](docs/production-deployment.md) · [Prompt 12 validation](docs/prompt12-production-readiness.md)
 
 ## Customer site and staff desk

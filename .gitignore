@@ -12,6 +12,9 @@ __pycache__/
 *.log
 *.sqlite*
 *.db
+*.db-*
+*.support-backup.json
+/backups/
 data/*
 !data/*.csv
 dist/

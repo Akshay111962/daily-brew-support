@@ -7,6 +7,8 @@
 !kb/**
 !scripts/
 !scripts/import_support_data.py
+!scripts/backup_support_db.py
+!scripts/verify_support_db_backup.py
 !frontend/
 !frontend/package.json
 !frontend/package-lock.json
@@ -17,3 +19,13 @@
 !frontend/src/**
 **/__pycache__/
 **/*.pyc
+**/.env
+**/.env.*
+**/.git
+**/.git/**
+**/*.key
+**/*.pem
+**/*.sqlite*
+**/*.db
+**/*.db-*
+**/*.support-backup.json

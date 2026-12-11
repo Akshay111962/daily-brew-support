@@ -25,6 +25,22 @@ Staff enter the credential at `/staff`. HTTPS uses a host-only `__Host-` cookie 
 
 ## Build and start
 
+### Resume container verification
+
+Confirm `docker version` reports a server, then run from the repository root:
+
+```powershell
+$revision = git rev-parse HEAD
+docker build --pull --label "org.opencontainers.image.revision=$revision" -t daily-brew:prompt13 .
+docker image inspect daily-brew:prompt13
+docker history --no-trunc daily-brew:prompt13
+docker scout cves --only-severity critical,high,medium,low local://daily-brew:prompt13
+```
+
+Record the image ID, size, architecture, runtime UID/GID, health configuration, scanner version, advisory data timestamp and fix versions. For a registry release, attach BuildKit SBOM and provenance to the release digest. Use a supported, digest-pinned Redis image with a temporary private ACL or password config. Never publish its port. Create a dedicated private network and separate named volumes for synthetic SQLite and Redis AOF. Inject the app's test-only environment at runtime.
+
+For the app rehearsal use `--read-only --tmpfs /tmp:rw,nosuid,nodev,noexec --cap-drop ALL --security-opt no-new-privileges:true --memory 512m --cpus 1 --pids-limit 128` with a writable named volume mounted at `/app/data`. Bind any gateway ports to loopback and route through a test HTTPS proxy. Verify runtime reads and writes with UID/GID 10001. Import synthetic data, save a draft, stop and recreate the app with the same volume, and repeat the reads. Interrupt Redis and verify liveness stays available while staff authorization and readiness fail closed. Restart Redis and check valid sessions and quotas. Verify Docker health transitions, SIGTERM shutdown, limits and runtime resource use before opening the release gate.
+
 1. Build an immutable image tagged with the commit using `docker build -t daily-brew:<commit> .`.
 2. Mount a persistent writable volume at `/app/data`. Grant UID/GID 10001 ownership or access. Import allowed order and ticket CSVs using `PYTHONPATH=src python scripts/import_support_data.py` with paths supplied at runtime. Keep backup copies and confirm row counts.
 3. Start the image on the private network with that data volume and inject the runtime variables. Route TLS-terminated traffic from your ingress to port 8000. Enforce allowed hosts, HTTPS and request size limits at ingress. The default startup disables proxy-header processing and Uvicorn access logs. The application generates route-level JSON records.
@@ -34,7 +50,9 @@ For a host run, build with `npm ci` and `npm run build` under `frontend/`, sync 
 
 ## Operations and rollback
 
+Redis AOF with `appendfsync everysec` is appropriate when continuity of recent session and quota state matters. RDB snapshots have a larger potential recovery gap. A fresh or evicted Redis data set can invalidate sessions and reset quotas. During an outage hold traffic at the readiness probe. After authenticated Redis comes back, verify readiness, check restored sessions if expected, and ask staff to sign in again if the state was lost. Rotate to a new namespace if restoring an older snapshot could resurrect a revoked session. The local rehearsal used authenticated Redis on loopback with a private AOF directory.
+
 - Ship JSON logs to a restricted sink. Track request IDs, route latency, 429s, authentication failures, Redis errors, upstream timeouts, Groq usage and available disk space. Alert on readiness failures and sustained latency changes. Set provider spend limits for publicly reachable chat.
-- Use SQLite’s online backup API or an orderly stopped-volume backup. Test restore into a fresh volume periodically. Avoid copying just the main file from a live WAL database.
+- Run the online SQLite backup and scheduled isolated restore drills. Keep the backup manifest with the database and validate the pair before recovery. [Database recovery runbook](database-backup-recovery.md)
 - Roll back by routing to the previous immutable image with compatible runtime configuration and its original volume. Rotate or invalidate staff sessions if the rollback changes their format. Test restore before any future schema migration.
 - Shared Redis does not make the order database horizontally scalable. Keep SQLite and the WAL on local storage attached to one host. Multiple independent instances with shared writable order data require a database such as PostgreSQL. Staff share one credential and lack per-user audit records. Offset pagination can shift as records change.

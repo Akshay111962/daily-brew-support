@@ -18,6 +18,10 @@ Fill entries as events occur. Link to a diff, test, issue or review that support
 
 ## Independent engineering decision
 
+### Prompt 13 verification observation
+
+The first backup publisher used hard links on Windows and POSIX. Windows denied the hard-link operation in the test workspace. The tool now uses Windows' exclusive rename behavior and keeps exclusive hard links on POSIX. The Windows regression checks exercise both successful publication and cleanup after a simulated storage error. [Recovery tests](tests/integration/test_database_recovery.py)
+
 ### Prompt 12 verification observation
 
 The first desktop Playwright staff run selected an order ID globally. The same ID was in the order search results and in a closed ticket’s latest-order details, so Playwright rejected the ambiguous locator. I gave the search section an accessible name and scoped the assertion to it. The full three-viewport browser rerun passed all seven applicable tests. [Staff browser test](frontend/e2e/staff.spec.ts)

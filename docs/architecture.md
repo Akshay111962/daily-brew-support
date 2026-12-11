@@ -1,5 +1,9 @@
 # Architecture
 
+## Support database recovery
+
+The online backup command pins a SQLite read snapshot and writes a standalone database plus a manifest with its SHA-256 and table counts. Restore validates this pair and creates a new database while the original remains available. Redis security state has an independent lifecycle from SQLite order and draft data. [Recovery runbook](database-backup-recovery.md)
+
 ## Browser application
 
 `frontend/src/Website.tsx` composes the storefront, navigation and coffee guides. `Chat.tsx` manages the conversation, readiness, retry and input validation. `Staff.tsx` composes session sign-in, queue, search, alerts and draft editing. They share browser API types, local photography and Tailwind design tokens. FastAPI serves the built entry point at the two known page routes and serves Vite's asset directory separately.
