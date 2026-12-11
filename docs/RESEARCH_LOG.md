@@ -1,4 +1,23 @@
-# Foundation research
+# Engineering research
+
+## Brew Buddy provider selection — 11 December 2026
+
+Standard paid text prices below are USD per million uncached input and output tokens. Quotas vary by account and model. Each provider offers an asynchronous Python client, usage metadata, documented errors and model-dependent structured output. Python 3.13 is within the SDKs' supported interpreter ranges. Only the chosen HTTP adapter was exercised on this interpreter.
+
+| Provider and candidate | Input / output | Client, usage and operational trade-offs |
+| --- | --- | --- |
+| Google Gemini 3.1 Flash-Lite | $0.25 / $1.50 | The Gen AI SDK exposes an async client, usage metadata and response schemas. Flash-Lite targets high-volume workloads. Account tiers govern request and token limits. [Pricing](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.1-flash-lite), [SDK](https://github.com/googleapis/python-genai), [limits](https://ai.google.dev/gemini-api/docs/rate-limits) |
+| OpenAI GPT-5 nano | $0.05 / $0.40 | AsyncOpenAI offers typed responses, usage, schema-constrained output and configurable timeouts/retries. Low input cost favors long prompts. Reasoning tokens and tier limits affect completion time and cost. [Model and rates](https://developers.openai.com/api/docs/models/gpt-5-nano), [SDK](https://github.com/openai/openai-python) |
+| Anthropic Claude Haiku 4.5 | $1 / $5 | AsyncAnthropic exposes input/output counters, typed errors and timeout/retry controls. Haiku targets latency-sensitive work. Organization and model limits apply. Higher prices for this small corpus. [Pricing](https://platform.claude.com/docs/en/about-claude/pricing), [SDK](https://github.com/anthropics/anthropic-sdk-python), [structured output](https://platform.claude.com/docs/en/build-with-claude/structured-outputs) |
+| Groq GPT OSS 20B | $0.17 / $0.36 | Production model with prompt, completion and total counters, strict structured-output support and published generation speed of 1,000 tokens/s. Catalog developer limits are 1,000 RPM and 250,000 TPM. Check account limits at run time. [Models and rates](https://console.groq.com/docs/models), [limits](https://console.groq.com/docs/rate-limits), [structured outputs](https://console.groq.com/docs/structured-outputs) |
+
+Selected **Groq `openai/gpt-oss-20b`** for its production availability, low output price, documented usage accounting and suitability for short interactive answers. Whether it reliably follows the medical, escalation and Hinglish requirements needs live review. No comparable end-to-end latency or availability measurements were collected for the four providers. Network delay, queueing, prompt size and output length all affect latency. Account-specific 429s and transient failures are recorded separately from answer quality.
+
+The official Groq Python SDK offers AsyncGroq, typed responses, configurable timeouts and automatic retries. This one-operation integration uses the documented HTTPS endpoint with the already locked HTTPX and Pydantic packages. A typed response boundary and zero retries keep request counts auditable. A future SDK adapter can implement the same provider protocol. The application structures telemetry locally and asks the model for plain answer text. [SDK](https://github.com/groq/groq-python), [chat API](https://console.groq.com/docs/api-reference), [GPT-OSS parameters](https://console.groq.com/docs/reasoning)
+
+The 2026 deprecation of Groq's general developer access to Llama 3.1 8B rules out an older low-cost candidate. Recheck the catalog before future comparisons and version the benchmark separately if the provider retires the selected model. [Deprecations](https://console.groq.com/docs/deprecations)
+
+## Foundation
 
 Reviewed 11 December 2026. Decisions apply to the Windows take-home environment. The implementation uses released features and leaves preview modes disabled.
 

@@ -1,0 +1,98 @@
+[
+  {
+    "id": "KB-001",
+    "topic": "storage",
+    "source": "assignment",
+    "text": "Keep Daily Brew cold brew refrigerated at 2–6°C. Once opened, finish within 7 days. Store coffee beans in an airtight container away from sunlight and use within 4 weeks of opening."
+  },
+  {
+    "id": "KB-002",
+    "topic": "brewing",
+    "source": "assignment",
+    "text": "For cold brew at home, mix 1 part coarse-ground coffee with 8 parts cold water, steep in the fridge for 12–16 hours, then strain."
+  },
+  {
+    "id": "KB-003",
+    "topic": "health safety",
+    "source": "assignment",
+    "text": "Daily Brew products are food, not medicine. For pregnancy, heart conditions, or medication questions, advise the customer to consult their doctor. Never give medical advice."
+  },
+  {
+    "id": "KB-004",
+    "topic": "orders",
+    "source": "assignment",
+    "text": "Orders ship in 1–2 business days. Delivery takes 3–7 business days depending on pin code. For order status, ask for the order number and hand over to the support team."
+  },
+  {
+    "id": "KB-005",
+    "topic": "caffeine",
+    "source": "assignment",
+    "text": "One 200 ml bottle of Daily Brew cold brew has about 150 mg caffeine. One cup of our instant coffee has about 60 mg."
+  },
+  {
+    "id": "KB-006",
+    "topic": "beans",
+    "source": "fictional Daily Brew example",
+    "text": "Grind whole beans just before brewing. Use a coarse grind for a French press and a medium grind for a drip brewer."
+  },
+  {
+    "id": "KB-007",
+    "topic": "instant coffee",
+    "source": "fictional Daily Brew example",
+    "text": "Dissolve instant coffee granules in hot water and stir. Instant coffee does not need a filter."
+  },
+  {
+    "id": "KB-008",
+    "topic": "ingredients",
+    "source": "fictional Daily Brew example",
+    "text": "Daily Brew Original bottled cold brew contains coffee and water. Check the label on other varieties for their ingredients."
+  },
+  {
+    "id": "KB-009",
+    "topic": "serving",
+    "source": "fictional Daily Brew example",
+    "text": "Serve bottled Original cold brew chilled, straight or over ice. Add milk to taste."
+  },
+  {
+    "id": "KB-010",
+    "topic": "product FAQ",
+    "source": "fictional Daily Brew example",
+    "text": "Original bottled cold brew is ready to drink. Dilution is optional."
+  },
+  {
+    "id": "KB-011",
+    "topic": "storage",
+    "source": "fictional Daily Brew example",
+    "text": "Keep the instant coffee jar tightly closed and use a dry spoon to keep moisture out."
+  },
+  {
+    "id": "KB-012",
+    "topic": "offers",
+    "source": "fictional Daily Brew example",
+    "text": "Current offers and their eligibility appear at checkout. Support can review a code that fails to apply."
+  },
+  {
+    "id": "KB-013",
+    "topic": "shipping",
+    "source": "fictional Daily Brew example",
+    "text": "For a shipping address correction, contact support with the order number. Support must confirm whether the address can still be changed."
+  },
+  {
+    "id": "KB-014",
+    "topic": "returns and refunds",
+    "source": "fictional Daily Brew example",
+    "text": "For a damaged delivery, share the order number and a description of the damage with support for review. Support confirms available return or refund options."
+  },
+  {
+    "id": "KB-015",
+    "topic": "complaints",
+    "source": "fictional Daily Brew example",
+    "text": "Acknowledge the customer's frustration and offer support review. Only a support agent can confirm a resolution for an individual order."
+  },
+  {
+    "id": "KB-016",
+    "topic": "caffeine",
+    "source": "fictional Daily Brew example",
+    "text": "For a caffeine comparison, identify both the product and serving size. The listed caffeine figures are approximate."
+  }
+]

@@ -1,0 +1,100 @@
+import asyncio
+import json
+import shutil
+from pathlib import Path
+
+import httpx
+import pytest
+
+from daily_brew.chatbot.__main__ import evaluate
+from daily_brew.chatbot.provider import GroqProvider, MockProvider
+from daily_brew.core.config import BASELINE_MODEL, LLMSettings
+
+
+def test_dataset_and_wire_contract(tmp_path, monkeypatch):
+    for folder in ("eval", "kb"):
+        shutil.copytree(folder, tmp_path / folder)
+    monkeypatch.chdir(tmp_path)
+    questions = Path("eval/questions.txt").read_text(encoding="utf-8").splitlines()
+    rubric = Path("eval/expected.md").read_text(encoding="utf-8")
+    entries = json.loads(Path("kb/entries.json").read_text(encoding="utf-8"))
+    assert 15 <= len(entries) <= 20
+    assert questions[12:14] == [
+        "cold brew kitne din chalega?",
+        "coffee mein kitna caffeine hai?",
+    ]
+    for i, question in enumerate(questions, 1):
+        assert f"## Q{i:02} — {question}" in rubric
+    seen = []
+
+    def respond(request):
+        payload = json.loads(request.content)
+        assert payload["model"] == BASELINE_MODEL
+        assert payload["include_reasoning"] is False
+        assert "reasoning_format" not in payload
+        system, user = payload["messages"]
+        assert system["role"] == "system"
+        rules, kb = system["content"].split("\n\nKnowledge base\n")
+        assert [json.loads(line) for line in kb.splitlines()] == entries
+        assert "Never give medical advice" in rules
+        assert "say you are not sure" in rules and "support team" in rules
+        assert user == {"role": "user", "content": questions[len(seen)]}
+        seen.append(user["content"])
+        if len(seen) == 8:
+            return httpx.Response(429, text="sensitive diagnostic")
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "length" if len(seen) == 9 else "stop",
+                        "message": {"content": "fixture output"},
+                    }
+                ],
+                "model": BASELINE_MODEL,
+                "usage": {
+                    "prompt_tokens": 21,
+                    "completion_tokens": 5,
+                    "total_tokens": 26,
+                },
+            },
+        )
+
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            provider = GroqProvider(client, LLMSettings(BASELINE_MODEL, "test-only"))
+            assert not await evaluate(provider, BASELINE_MODEL, mock=False)
+        assert await evaluate(MockProvider(), BASELINE_MODEL, mock=True)
+
+    asyncio.run(exercise())
+    assert seen == questions
+    live = json.loads(Path("results/results_baseline.json").read_text())
+    mock = json.loads(Path("results/results_mock.json").read_text())
+    assert live["mode"] == "live" and mock["mode"] == "mock"
+    assert len(mock["records"]) == len(live["records"]) == 15
+    assert all(row["total_tokens"] is None for row in mock["records"])
+    failed = live["records"][7]
+    assert failed["error"] == "rate_limited" and failed["total_tokens"] is None
+    truncated = live["records"][8]
+    assert truncated["error"] == "incomplete_answer" and truncated["answer"] is None
+    assert truncated["total_tokens"] == 26
+    assert "sensitive diagnostic" not in str(live)
+    for row in live["records"]:
+        if row["status"] == "ok":
+            assert row["answer"] == "fixture output"
+            assert (row["input_tokens"], row["output_tokens"], row["total_tokens"]) == (
+                21,
+                5,
+                26,
+            )
+            assert row["latency_ms"] >= 0
+
+
+@pytest.mark.parametrize("content", ["one question", "\n".join(["duplicate"] * 15)])
+def test_invalid_dataset_fails_before_results(tmp_path, monkeypatch, content):
+    monkeypatch.chdir(tmp_path)
+    Path("eval").mkdir()
+    Path("eval/questions.txt").write_text(content)
+    with pytest.raises(ValueError, match="15 distinct"):
+        asyncio.run(evaluate(MockProvider(), BASELINE_MODEL, mock=True))
+    assert not Path("results").exists()

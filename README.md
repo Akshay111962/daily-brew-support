@@ -1,6 +1,6 @@
 # Daily Brew
 
-Daily Brew is a software engineering take-home project for a coffee business. Part B is Brew Buddy, a customer-support assistant. Part C is an internal tool for order tracking and support. This first milestone implements the service foundation and its liveness endpoint. Chatbot answers, order lookup, persistence and the frontend are future work.
+Daily Brew is a software engineering take-home project for a coffee business. Part B includes the Brew Buddy command-line chatbot and its evaluation dataset. The FastAPI service provides a liveness endpoint. Part C order lookup, persistence and the frontend are future work.
 
 ## Run locally on Windows
 
@@ -19,6 +19,8 @@ Configuration is optional. To customize application logging, copy `.env.example`
 
 ## Verify a checkout
 
+Run the following from the repository root after syncing the locked environment.
+
 ```powershell
 .\.venv\Scripts\python -m pytest
 .\.venv\Scripts\ruff check .
@@ -27,3 +29,20 @@ git diff --check
 ```
 
 See the [architecture](docs/architecture.md), [research and trade-offs](docs/RESEARCH_LOG.md) and [contributor instructions](AGENTS.md).
+
+## Ask Brew Buddy and evaluate answers
+
+Brew Buddy sends all 16 entries from the [knowledge base](kb/entries.json) with every question. Every order, medical and unknown question takes the same path. The provider receives the system instructions and the question as separate messages. The application has no order lookup or handoff integration.
+
+For live use, copy `.env.example` to `.env` if you do not already have one. Set `LLM_API_KEY` to your Groq key in the local file or process environment. Keep `LLM_PROVIDER=groq` and `LLM_MODEL=openai/gpt-oss-20b`. These settings are only needed for live chatbot commands.
+
+```powershell
+$env:PYTHONPATH = "src"
+.\.venv\Scripts\python -m daily_brew.chatbot --question "How should I store my beans?"
+.\.venv\Scripts\python -m daily_brew.chatbot --evaluate --mock
+.\.venv\Scripts\python -m daily_brew.chatbot --evaluate
+```
+
+Each live evaluation sends the 15 synthetic [questions](eval/questions.txt) sequentially and writes `results/results_baseline.json`. Each completed run replaces its own output file. Mock mode works offline and writes only `results/results_mock.json`. Its fixed answers, null token counts and local timings are development fixtures.
+
+For a live run, review each successful answer against [the rubric](eval/expected.md) for required facts, unsupported claims, escalation and medical safety. Accept equivalent English or Hinglish wording. Report errors and the number of answers graded. `status=ok` means the request returned a complete answer. Token counts come from Groq; latency in milliseconds covers the provider call, including network time and response parsing. An unavailable counter is null. The CLI exits unsuccessfully if any request fails and preserves the per-question error codes. Keep benchmark inputs synthetic and outputs local.
