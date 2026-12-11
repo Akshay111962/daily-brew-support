@@ -1,5 +1,22 @@
 # Engineering research
 
+## Grounded support answers — 11 December 2026
+
+Reviewed official guidance for Groq `openai/gpt-oss-20b` prompting, knowledge grounding, instruction hierarchy, context delimitation, and evaluation before revising Brew Buddy's instructions.
+
+- **Sources**: [Groq prompting](https://console.groq.com/docs/prompting), [Groq reasoning](https://console.groq.com/docs/reasoning), [OpenAI prompt engineering](https://developers.openai.com/api/docs/guides/prompt-engineering), [OpenAI evaluation best practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices), [GPT-OSS model card](https://openai.com/index/gpt-oss-model-card/).
+- **Findings**:
+  - Groq's prompting guidance recommends leading with clear task rules, keeping system prompts concise, separating reference context from instructions with explicit delimiters, and putting static prefixes first for prompt caching.
+  - Groq's reasoning docs specify that GPT-OSS reasoning controls (`reasoning_effort`, `include_reasoning`, `reasoning_format`) are request parameters; keeping `include_reasoning: false` isolates prompt changes from sampling/reasoning parameter drift.
+  - OpenAI's GPT-OSS model card describes `openai/gpt-oss-20b` as a 21B total / 3.6B active MoE reasoning model supporting instruction hierarchy and 128k context, but model-card benchmarks do not establish adherence to Daily Brew's KB-only policy.
+  - OpenAI's prompt engineering and evaluation guides recommend enforcing developer/system authority over user text, explicitly instructing models to treat supplied reference blocks as the sole source of facts and abstain when missing, and evaluating prompt revisions against a frozen rubric while tracking per-case regressions.
+- **Techniques selected**: Keep the existing `system`/`user` message roles and `Knowledge base` delimiter unchanged; organize `INSTRUCTIONS` in `src/daily_brew/chatbot/baseline.py` into concise sections (grounding, medical safety, support/complaints, style) that point to `KB-003` and the matching KB entry's required details/options without duplicating business facts; add `--output` under `results/` with atomic writes to isolate candidate results from `results/results_baseline.json`.
+- **Rejected alternatives**:
+  - *Few-shot Q&A examples*: increases per-request input tokens and risks overfitting to the 15 evaluation questions.
+  - *Hardcoding KB facts into `INSTRUCTIONS`*: duplicates business policy (e.g., `KB-003`, `KB-014`) outside `kb/entries.json` and creates drift risk.
+  - *RAG / vector retrieval or model/parameter changes*: alters which facts are visible and confounds measurement of prompt-only improvements.
+  - *LLM-as-a-judge scoring*: introduces a second model's variability instead of preserving direct comparison against `eval/expected.md`.
+
 ## Live baseline measurement — 11 December 2026
 
 Groq's current production catalog lists `openai/gpt-oss-20b` with a 131,072-token context window and 65,536 maximum output tokens. The current model card quotes USD per million tokens of $0.17 for uncached input, $0.09 for cached input and $0.36 for output. The benchmark retains its own 2,048 completion-token cap. [Model card](https://console.groq.com/docs/model/openai/gpt-oss-20b?ref=benchmark) · [Production catalog](https://console.groq.com/docs/models)

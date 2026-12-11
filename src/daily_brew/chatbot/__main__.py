@@ -13,7 +13,19 @@ from daily_brew.chatbot.provider import GroqProvider, MockProvider, Provider
 from daily_brew.core.config import BASELINE_MODEL, LLMSettings
 
 
-async def evaluate(provider: Provider, model: str, mock: bool) -> bool:
+async def evaluate(
+    provider: Provider, model: str, mock: bool, output: Path | None = None
+) -> bool:
+    directory = Path("results")
+    if output is None:
+        output = directory / ("results_mock.json" if mock else "results_baseline.json")
+    else:
+        output = output.resolve()
+        if not output.is_relative_to(directory.resolve()) or output.suffix != ".json":
+            raise ValueError("--output must be a JSON file under results/")
+        reserved = "results_baseline.json" if mock else "results_mock.json"
+        if output == (directory / reserved).resolve():
+            raise ValueError("--output belongs to the other evaluation mode")
     questions = Path("eval/questions.txt").read_text(encoding="utf-8").splitlines()
     if (
         len(questions) != 15
@@ -21,6 +33,7 @@ async def evaluate(provider: Provider, model: str, mock: bool) -> bool:
         or not all(q.strip() for q in questions)
     ):
         raise ValueError("Expected 15 distinct, nonempty questions")
+    output.parent.mkdir(parents=True, exist_ok=True)
     start = perf_counter()
     records = []
     for question in questions:
@@ -29,10 +42,6 @@ async def evaluate(provider: Provider, model: str, mock: bool) -> bool:
         records.append(asdict(await ask(question, provider, model)))
     duration = perf_counter() - start
     mode = "mock" if mock else "live"
-    output = Path("results") / (
-        "results_mock.json" if mock else "results_baseline.json"
-    )
-    output.parent.mkdir(exist_ok=True)
     with NamedTemporaryFile(
         mode="w", encoding="utf-8", dir=output.parent, delete=False
     ) as stream:
@@ -57,7 +66,7 @@ async def run(args: argparse.Namespace) -> bool:
             settings = LLMSettings.load()
             provider, model = GroqProvider(client, settings), settings.model
         if args.evaluate:
-            return await evaluate(provider, model, args.mock)
+            return await evaluate(provider, model, args.mock, args.output)
         result = await ask(args.question, provider, model)
         print(json.dumps({"mode": "mock" if args.mock else "live", **asdict(result)}))
         return result.status == "ok"
@@ -69,8 +78,14 @@ def main() -> None:
     group.add_argument("--question")
     group.add_argument("--evaluate", action="store_true")
     parser.add_argument("--mock", action="store_true")
+    parser.add_argument(
+        "--output", type=Path, help="Evaluation JSON path under results/"
+    )
+    args = parser.parse_args()
+    if args.output is not None and not args.evaluate:
+        parser.error("--output requires --evaluate")
     try:
-        success = asyncio.run(run(parser.parse_args()))
+        success = asyncio.run(run(args))
     except (OSError, ValueError) as exc:
         parser.exit(2, f"{exc}\n")
     raise SystemExit(0 if success else 1)

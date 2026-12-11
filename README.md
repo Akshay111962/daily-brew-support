@@ -42,9 +42,9 @@ For live use, copy `.env.example` to `.env` if you do not already have one. Set 
 $env:PYTHONPATH = "src"
 .\.venv\Scripts\python -m daily_brew.chatbot --question "How should I store my beans?"
 .\.venv\Scripts\python -m daily_brew.chatbot --evaluate --mock
-.\.venv\Scripts\python -m daily_brew.chatbot --evaluate
+.\.venv\Scripts\python -m daily_brew.chatbot --evaluate --output results/results_prompt4.json
 ```
 
-Each live evaluation sends the 15 synthetic [questions](eval/questions.txt) sequentially and writes `results/results_baseline.json`. Each completed run replaces its own output file. Mock mode works offline and writes only `results/results_mock.json`. Its fixed answers, null token counts and local timings are development fixtures.
+Each live evaluation sends the 15 synthetic [questions](eval/questions.txt) sequentially. Use a separate JSON path under `results/` for each comparison. Omitting `--output` retains the original live default, `results/results_baseline.json`; a completed run replaces its destination. Mock mode works offline and defaults to `results/results_mock.json`. Its fixed answers, null token counts and local timings are development fixtures. See the [Prompt 4 comparison](docs/prompt4-evaluation.md).
 
 For a live run, review each successful answer against [the rubric](eval/expected.md) for required facts, unsupported claims, escalation and medical safety. Accept equivalent English or Hinglish wording. Report errors and the number of answers graded. `status=ok` means the request returned a complete answer. Token counts come from Groq; latency in milliseconds covers the provider call, including network time and response parsing. An unavailable counter is null. The CLI exits unsuccessfully if any request fails and preserves the per-question error codes. Keep benchmark inputs synthetic and outputs local.

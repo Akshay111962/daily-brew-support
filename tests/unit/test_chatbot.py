@@ -7,7 +7,7 @@ import pytest
 
 from daily_brew.chatbot.baseline import ask
 from daily_brew.chatbot.knowledge import load_knowledge
-from daily_brew.chatbot.provider import GroqProvider
+from daily_brew.chatbot.provider import GroqProvider, Reply
 from daily_brew.core.config import BASELINE_MODEL, LLMSettings
 
 
@@ -93,3 +93,31 @@ def test_provider_failures(failure, code):
     assert row.status == "error" and row.error == code
     assert row.answer is None and row.total_tokens is None
     assert len(calls) == 1
+
+
+def test_ask_sends_grounded_instructions_and_full_kb():
+    captured = {}
+
+    class CapturingProvider:
+        async def generate(self, model: str, system: str, question: str) -> Reply:
+            captured["model"] = model
+            captured["system"] = system
+            captured["question"] = question
+            return Reply("I am not sure. I can connect you to our support team.", None)
+
+    result = asyncio.run(
+        ask(
+            "Which farm grew the beans?",
+            CapturingProvider(),
+            BASELINE_MODEL,
+            Path("kb/entries.json"),
+        )
+    )
+    assert result.status == "ok"
+    assert "not sure" in (result.answer or "")
+    assert captured["model"] == BASELINE_MODEL
+    assert captured["question"] == "Which farm grew the beans?"
+    rules, kb = captured["system"].split("\n\nKnowledge base\n")
+    assert len(kb.splitlines()) == 16
+    assert "KB-003" in rules
+    assert "never claim to have performed an action" in rules
