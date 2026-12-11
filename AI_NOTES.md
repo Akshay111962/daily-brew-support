@@ -6,7 +6,7 @@ Fill entries as events occur. Link to a diff, test, issue or review that support
 | --- | --- | --- | --- |
 | AI mistake 1 | Selected TestClient with HTTPX for the initial health test. | The first five-test run passed with a StarletteDeprecationWarning. | Switched to HTTPX ASGITransport with explicit lifespan. Verify with `python -m pytest -W error`. |
 | AI mistake 2 | The first Groq request draft used `reasoning_format` for GPT-OSS. | The model-specific documentation identifies that parameter as unsupported. This was caught in review before a live call. | Switched to `include_reasoning: false` and checked the outbound payload in the transport test. [Groq reasoning parameters](https://console.groq.com/docs/reasoning) |
-| AI mistake 3 | Pending | | |
+| AI mistake 3 | The draft live report counted seven cases requiring a referral or handoff. | This overstated escalation coverage even though the individual grades were correct. | Recounted the marked [rubric cases](eval/expected.md): Q08–Q12 and Q15 total six. Corrected the [report](docs/baseline-evaluation.md) before commit. |
 
 ## Independent engineering decision
 

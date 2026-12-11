@@ -1,5 +1,15 @@
 # Engineering research
 
+## Live baseline measurement — 11 December 2026
+
+Groq's current production catalog lists `openai/gpt-oss-20b` with a 131,072-token context window and 65,536 maximum output tokens. The current model card quotes USD per million tokens of $0.17 for uncached input, $0.09 for cached input and $0.36 for output. The benchmark retains its own 2,048 completion-token cap. [Model card](https://console.groq.com/docs/model/openai/gpt-oss-20b?ref=benchmark) · [Production catalog](https://console.groq.com/docs/models)
+
+Groq can reuse computation for an exact prompt prefix. Matching text is eligible but a hit is best-effort. Cached data expires after two hours of inactivity. Every baseline request still transmits the full system prompt and knowledge base. Read total input from `usage.prompt_tokens`, generated tokens from `completion_tokens`, overall usage from `total_tokens`, and the cached subset of input from `prompt_tokens_details.cached_tokens`. An absent cache counter leaves caching unknown. [Prompt caching and usage example](https://console.groq.com/docs/prompt-caching) · [Chat API](https://console.groq.com/docs/api-reference)
+
+Rate limits depend on the organization, model and tier. Request and token limits can both apply. HTTP 429 indicates throttling. Groq deducts cached tokens from rate-limit accounting after processing. This single-run protocol spaces requests by 10 seconds and records failures without retries. [Rate limits](https://console.groq.com/docs/rate-limits) · [Error codes](https://console.groq.com/docs/errors)
+
+Manual rubric review allows equivalent English and Hinglish phrasing and distinguishes missing required facts from invented claims. Exact-string scoring would penalize paraphrases; a model judge would introduce another model and its grading variability. Use client-observed latency across all attempts, nearest-rank P95 and separate elapsed benchmark time. Provider counters take precedence over local tokenizer estimates. Use token-weighted cache share for cost analysis and positive-cache requests divided by requests with known counters for observed request hit rate.
+
 ## Brew Buddy provider selection — 11 December 2026
 
 Standard paid text prices below are USD per million uncached input and output tokens. Quotas vary by account and model. Each provider offers an asynchronous Python client, usage metadata, documented errors and model-dependent structured output. Python 3.13 is within the SDKs' supported interpreter ranges. Only the chosen HTTP adapter was exercised on this interpreter.

@@ -32,6 +32,8 @@ See the [architecture](docs/architecture.md), [research and trade-offs](docs/RES
 
 ## Ask Brew Buddy and evaluate answers
 
+The [live baseline report](docs/baseline-evaluation.md) records the source revision, measurements and per-question grading. For a comparable run, verify the 16-entry KB and all 15 rubric cases, configure the local Groq key and execute the live evaluation command below once. The runner waits 10 seconds between live requests. Per-call latency excludes that delay; `wall_seconds` includes all 14 waits. A missing `cached_input_tokens` value represents unknown provider cache accounting.
+
 Brew Buddy sends all 16 entries from the [knowledge base](kb/entries.json) with every question. Every order, medical and unknown question takes the same path. The provider receives the system instructions and the question as separate messages. The application has no order lookup or handoff integration.
 
 For live use, copy `.env.example` to `.env` if you do not already have one. Set `LLM_API_KEY` to your Groq key in the local file or process environment. Keep `LLM_PROVIDER=groq` and `LLM_MODEL=openai/gpt-oss-20b`. These settings are only needed for live chatbot commands.
