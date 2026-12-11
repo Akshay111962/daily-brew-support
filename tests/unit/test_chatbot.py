@@ -142,7 +142,7 @@ def test_ask_sends_only_retrieved_evidence_for_supported_question():
     assert "order number and damage description" in normalized
     assert "never claim to have completed an action" in normalized
     assert "Hinglish" in normalized
-    assert len(INSTRUCTIONS) < 1450
+    assert len(INSTRUCTIONS) < 1650
 
 
 def test_ask_abstains_without_calling_provider_when_unsupported():

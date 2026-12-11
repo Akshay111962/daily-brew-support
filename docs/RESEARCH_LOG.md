@@ -1,5 +1,19 @@
 # Engineering research
 
+## Evidence-based answer verification and structured judging — 11 December 2026
+
+Reviewed Self-RAG, CRAG, Groq structured outputs, and evaluation literature before adding post-generation answer verification to Brew Buddy:
+
+- **Sources**: [Self-RAG (arXiv:2310.11511)](https://arxiv.org/abs/2310.11511), [CRAG (arXiv:2401.15884)](https://arxiv.org/abs/2401.15884), [Groq structured outputs](https://console.groq.com/docs/structured-outputs), [OpenAI evaluation best practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices).
+- **Groq `openai/gpt-oss-20b` structured output verification**: Confirmed via Groq's structured-outputs documentation that `openai/gpt-oss-20b` supports `response_format: {"type": "json_schema", "json_schema": {"name": ..., "strict": true, "schema": ...}}` using constrained decoding (requiring `"additionalProperties": false` and all properties in `"required"`). Customer-facing replies remain plain text; strict JSON Schema is restricted to the optional internal LLM verifier.
+- **Architectural distinctions**:
+  - **Deterministic verification (default)**: Evaluates generated answers against evidence-linked contracts (`chunk_id`, `product`, `intent`, required facts, forbidden unsupported claims, partial-evidence abstention, medical safety, and escalation rules) in sub-millisecond time with zero extra LLM tokens or confirmation bias.
+  - **Optional LLM-based verification (`llm` mode)**: Uses a second `openai/gpt-oss-20b` call with strict JSON Schema to compare the answer against retrieved evidence. Structured output guarantees schema validity only—not factual correctness—and shares generator blind spots or confirmation bias, so deterministic checks remain authoritative.
+  - **Full Self-RAG (not implemented)**: Full Self-RAG trains a single model on special reflection tokens (`[Retrieve]`, `[IsRelevant]`, `[IsSupported]`, `[IsUseful]`) using token logprobs; prompting or adding a second LLM verifier call is an external verification approximation, not full Self-RAG.
+- **Decisions and rejected alternatives**:
+  - *Selected*: Authoritative deterministic contracts (`PASS` / `REVISE` / `ABSTAIN`) with at most one targeted correction regeneration and safe fallback/abstention on persistent failure, plus an opt-in structured LLM verifier and a 6-case experiment against saved Prompt 6 drafts.
+  - *Rejected*: Replacing plain-text customer answers with JSON, running unguarded multi-turn correction loops (latency/cost risk), or relying solely on an LLM judge without deterministic rules.
+
 ## Grounded RAG retrieval, hybrid ranking, and corrective gating — 11 December 2026
 
 Evaluated sparse retrieval, rank fusion, corrective retrieval, and self-reflection literature before replacing Brew Buddy's full-KB prompt with a retrieval pipeline:

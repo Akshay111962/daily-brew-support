@@ -1,13 +1,26 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from time import perf_counter
 
-from daily_brew.chatbot.provider import Provider, ProviderError
+from daily_brew.chatbot.provider import Provider, ProviderError, Usage
 from daily_brew.chatbot.retrieval import (
     DEFAULT_KB_PATH,
+    ChunkRecord,
     KnowledgeRetriever,
     format_evidence,
     get_retriever,
+)
+from daily_brew.chatbot.verification import (
+    LLM_VERIFIER_SCHEMA,
+    LLM_VERIFIER_SYSTEM_PROMPT,
+    EvidenceChunkInput,
+    VerificationIssue,
+    VerificationMode,
+    VerificationResult,
+    build_llm_verifier_prompt,
+    combine_verifications,
+    parse_llm_verifier_response,
+    verify_answer,
 )
 
 INSTRUCTIONS = """You are Brew Buddy, Daily Brew's friendly support assistant.
@@ -19,8 +32,10 @@ Grounding:
   ingredients, flavorings, storage rules, or policies.
 - Include all relevant documented details from the retrieved evidence (such as exact
   temperatures, durations, ratios, and straining steps).
+- When multiple products are retrieved (such as cold brew and instant coffee
+  caffeine), report all retrieved products and serving sizes directly.
 - For serving or product choices, state only documented options; never add unstated
-  serving suggestions, cream, sweeteners, or flavorings.
+  serving suggestions, milk alternatives, cream, sweeteners, or flavorings.
 - State clearly when any requested information is not documented, and offer to
   connect the customer to the support team.
 
@@ -40,6 +55,14 @@ Style:
 
 ABSTENTION_ANSWER = (
     "I'm not sure about that because that information is not in our knowledge base. "
+    "I can connect you to our support team for help."
+)
+MEDICAL_FALLBACK_ANSWER = (
+    "Daily Brew products are food, not medicine. Please consult your doctor for "
+    "medical guidance, as I cannot give medical advice."
+)
+SAFE_FALLBACK_ANSWER = (
+    "I'm not sure I can answer that completely from our documented guidance alone. "
     "I can connect you to our support team for help."
 )
 
@@ -62,6 +85,26 @@ class Result:
     llm_latency_ms: float | None = None
     context_tokens: int | None = None
     corrective_retried: bool | None = None
+    verification_mode: str | None = None
+    initial_answer: str | None = None
+    initial_latency_ms: float | None = None
+    initial_input_tokens: int | None = None
+    initial_output_tokens: int | None = None
+    initial_total_tokens: int | None = None
+    deterministic_verification_ms: float | None = None
+    llm_verification_ms: float | None = None
+    verification_input_tokens: int | None = None
+    verification_output_tokens: int | None = None
+    verification_total_tokens: int | None = None
+    initial_verification_decision: str | None = None
+    initial_verification_issues: list[str] = field(default_factory=list)
+    correction_attempted: bool = False
+    correction_latency_ms: float | None = None
+    correction_input_tokens: int | None = None
+    correction_output_tokens: int | None = None
+    correction_total_tokens: int | None = None
+    final_verification_decision: str | None = None
+    fallback_used: bool = False
 
 
 def _build_system_prompt(evidence_text: str, missing_details: tuple[str, ...]) -> str:
@@ -75,12 +118,110 @@ def _build_system_prompt(evidence_text: str, missing_details: tuple[str, ...]) -
     return "\n\n".join(parts)
 
 
+def _to_evidence_inputs(chunks: tuple[ChunkRecord, ...]) -> list[EvidenceChunkInput]:
+    return [
+        EvidenceChunkInput(
+            chunk_id=c.chunk_id,
+            parent_id=c.parent_id,
+            product=c.product,
+            intent=c.intent,
+            text=c.text,
+        )
+        for c in chunks
+    ]
+
+
+def _build_correction_prompt(
+    question: str,
+    draft: str,
+    issues: list[VerificationIssue],
+) -> str:
+    feedback = "\n".join(
+        f"- [{issue.category}] {issue.explanation} Fix: {issue.suggested_correction}"
+        for issue in issues
+    )
+    return (
+        f"Customer question:\n{question}\n\n"
+        f"Previous draft (failed verification):\n{draft}\n\n"
+        f"Fix every issue below using ONLY the Retrieved evidence:\n{feedback}"
+    )
+
+
+def _sum_optional(values: list[int | None]) -> int | None:
+    present = [v for v in values if v is not None]
+    return sum(present) if present else None
+
+
+def _safe_fallback_for(
+    retrieval_status: str,
+    chunk_ids: list[str],
+    issues: list[VerificationIssue],
+) -> str:
+    if retrieval_status == "UNSUPPORTED":
+        return ABSTENTION_ANSWER
+    if "KB-003a" in chunk_ids or any(
+        i.category == "MEDICAL_SAFETY_VIOLATION" for i in issues
+    ):
+        return MEDICAL_FALLBACK_ANSWER
+    return SAFE_FALLBACK_ANSWER
+
+
+async def _run_verification(
+    question: str,
+    answer: str,
+    retrieval_status: str,
+    evidence_inputs: list[EvidenceChunkInput],
+    evidence_text: str,
+    missing_details: tuple[str, ...],
+    mode: VerificationMode,
+    provider: Provider,
+    model: str,
+) -> tuple[VerificationResult, float, float, Usage | None, str | None]:
+    det = verify_answer(
+        question, answer, retrieval_status, evidence_inputs, missing_details
+    )
+    det_ms = det.verification_latency_ms
+    if mode != "llm" or not hasattr(provider, "generate_structured"):
+        return det, det_ms, 0.0, None, None
+
+    verifier_prompt = build_llm_verifier_prompt(
+        question, evidence_text, answer, missing_details
+    )
+    v_start = perf_counter()
+    try:
+        v_reply = await provider.generate_structured(
+            model,
+            LLM_VERIFIER_SYSTEM_PROMPT,
+            verifier_prompt,
+            "answer_verification",
+            LLM_VERIFIER_SCHEMA,
+        )
+    except ProviderError as exc:
+        return det, det_ms, (perf_counter() - v_start) * 1000, exc.usage, str(exc)
+    v_ms = (perf_counter() - v_start) * 1000
+    try:
+        parsed = parse_llm_verifier_response(v_reply.answer)
+    except ValueError:
+        return (
+            det,
+            det_ms,
+            v_ms,
+            v_reply.usage,
+            "invalid_verifier_structured_output",
+        )
+    combined = combine_verifications(
+        det, parsed, v_ms, [c.chunk_id for c in evidence_inputs]
+    )
+    return combined, det_ms, v_ms, v_reply.usage, None
+
+
 async def ask(
     question: str,
     provider: Provider,
     model: str,
     kb: Path = DEFAULT_KB_PATH,
     retriever: KnowledgeRetriever | None = None,
+    verification_mode: VerificationMode = "deterministic",
 ) -> Result:
     if not question.strip():
         raise ValueError("A question is required")
@@ -89,10 +230,11 @@ async def ask(
     chunk_ids = [chunk.chunk_id for chunk in retrieval.chunks]
 
     if retrieval.status == "UNSUPPORTED":
+        ver_result = verify_answer(question, ABSTENTION_ANSWER, "UNSUPPORTED", [], ())
         return Result(
             question,
             model,
-            retrieval.retrieval_latency_ms,
+            retrieval.retrieval_latency_ms + ver_result.verification_latency_ms,
             "ok",
             answer=ABSTENTION_ANSWER,
             retrieval_status=retrieval.status,
@@ -101,33 +243,286 @@ async def ask(
             llm_latency_ms=0.0,
             context_tokens=0,
             corrective_retried=retrieval.corrective_retried,
+            verification_mode=verification_mode,
+            initial_answer=ABSTENTION_ANSWER,
+            initial_latency_ms=0.0,
+            deterministic_verification_ms=ver_result.verification_latency_ms,
+            llm_verification_ms=0.0,
+            initial_verification_decision=ver_result.decision,
+            final_verification_decision=ver_result.decision,
         )
 
     evidence_text = format_evidence(retrieval.chunks)
+    evidence_inputs = _to_evidence_inputs(retrieval.chunks)
     system = _build_system_prompt(evidence_text, retrieval.missing_details)
+
     start = perf_counter()
     try:
         reply = await provider.generate(model, system, question)
     except ProviderError as exc:
-        error, answer, usage = str(exc), None, exc.usage
-    else:
-        error, answer, usage = None, reply.answer, reply.usage
-    llm_latency_ms = (perf_counter() - start) * 1000
+        init_ms = (perf_counter() - start) * 1000
+        usage = exc.usage
+        return Result(
+            question,
+            model,
+            retrieval.retrieval_latency_ms + init_ms,
+            "error",
+            error=str(exc),
+            answer=None,
+            input_tokens=usage.prompt_tokens if usage else None,
+            output_tokens=usage.completion_tokens if usage else None,
+            total_tokens=usage.total_tokens if usage else None,
+            cached_input_tokens=usage.cached_input_tokens if usage else None,
+            retrieval_status=retrieval.status,
+            retrieved_chunk_ids=chunk_ids,
+            retrieval_latency_ms=retrieval.retrieval_latency_ms,
+            llm_latency_ms=init_ms,
+            context_tokens=retrieval.context_tokens,
+            corrective_retried=retrieval.corrective_retried,
+            verification_mode=verification_mode,
+            initial_latency_ms=init_ms,
+            initial_input_tokens=usage.prompt_tokens if usage else None,
+            initial_output_tokens=usage.completion_tokens if usage else None,
+            initial_total_tokens=usage.total_tokens if usage else None,
+        )
+
+    init_ms = (perf_counter() - start) * 1000
+    init_answer = reply.answer
+    init_usage = reply.usage
+
+    if verification_mode == "off":
+        return Result(
+            question,
+            model,
+            retrieval.retrieval_latency_ms + init_ms,
+            "ok",
+            answer=init_answer,
+            input_tokens=init_usage.prompt_tokens if init_usage else None,
+            output_tokens=init_usage.completion_tokens if init_usage else None,
+            total_tokens=init_usage.total_tokens if init_usage else None,
+            cached_input_tokens=init_usage.cached_input_tokens if init_usage else None,
+            retrieval_status=retrieval.status,
+            retrieved_chunk_ids=chunk_ids,
+            retrieval_latency_ms=retrieval.retrieval_latency_ms,
+            llm_latency_ms=init_ms,
+            context_tokens=retrieval.context_tokens,
+            corrective_retried=retrieval.corrective_retried,
+            verification_mode="off",
+            initial_answer=init_answer,
+            initial_latency_ms=init_ms,
+            initial_input_tokens=init_usage.prompt_tokens if init_usage else None,
+            initial_output_tokens=(
+                init_usage.completion_tokens if init_usage else None
+            ),
+            initial_total_tokens=init_usage.total_tokens if init_usage else None,
+        )
+
+    (
+        ver1,
+        det_ms1,
+        llm_ver_ms1,
+        v_usage1,
+        v_err1,
+    ) = await _run_verification(
+        question,
+        init_answer,
+        retrieval.status,
+        evidence_inputs,
+        evidence_text,
+        retrieval.missing_details,
+        verification_mode,
+        provider,
+        model,
+    )
+    if v_err1 is not None:
+        total_llm_ms = init_ms + llm_ver_ms1
+        return Result(
+            question,
+            model,
+            retrieval.retrieval_latency_ms + det_ms1 + total_llm_ms,
+            "error",
+            error=v_err1,
+            answer=None,
+            input_tokens=_sum_optional(
+                [
+                    init_usage.prompt_tokens if init_usage else None,
+                    v_usage1.prompt_tokens if v_usage1 else None,
+                ]
+            ),
+            output_tokens=_sum_optional(
+                [
+                    init_usage.completion_tokens if init_usage else None,
+                    v_usage1.completion_tokens if v_usage1 else None,
+                ]
+            ),
+            total_tokens=_sum_optional(
+                [
+                    init_usage.total_tokens if init_usage else None,
+                    v_usage1.total_tokens if v_usage1 else None,
+                ]
+            ),
+            cached_input_tokens=_sum_optional(
+                [
+                    init_usage.cached_input_tokens if init_usage else None,
+                    v_usage1.cached_input_tokens if v_usage1 else None,
+                ]
+            ),
+            retrieval_status=retrieval.status,
+            retrieved_chunk_ids=chunk_ids,
+            retrieval_latency_ms=retrieval.retrieval_latency_ms,
+            llm_latency_ms=total_llm_ms,
+            context_tokens=retrieval.context_tokens,
+            corrective_retried=retrieval.corrective_retried,
+            verification_mode=verification_mode,
+            initial_answer=init_answer,
+            initial_latency_ms=init_ms,
+            initial_input_tokens=init_usage.prompt_tokens if init_usage else None,
+            initial_output_tokens=(
+                init_usage.completion_tokens if init_usage else None
+            ),
+            initial_total_tokens=init_usage.total_tokens if init_usage else None,
+            deterministic_verification_ms=det_ms1,
+            llm_verification_ms=llm_ver_ms1,
+            verification_input_tokens=v_usage1.prompt_tokens if v_usage1 else None,
+            verification_output_tokens=(
+                v_usage1.completion_tokens if v_usage1 else None
+            ),
+            verification_total_tokens=v_usage1.total_tokens if v_usage1 else None,
+        )
+
+    init_issue_labels = [f"{i.category}: {i.explanation}" for i in ver1.issues]
+    final_answer = init_answer
+    final_decision = ver1.decision
+    fallback_used = False
+    corr_attempted = False
+    corr_ms = 0.0
+    corr_usage: Usage | None = None
+    det_ms_total = det_ms1
+    llm_ver_ms_total = llm_ver_ms1
+    v_usage2: Usage | None = None
+
+    if ver1.decision == "ABSTAIN":
+        final_answer = _safe_fallback_for(retrieval.status, chunk_ids, ver1.issues)
+        fallback_used = True
+    elif ver1.decision == "REVISE":
+        corr_attempted = True
+        corr_prompt = _build_correction_prompt(question, init_answer, ver1.issues)
+        c_start = perf_counter()
+        try:
+            c_reply = await provider.generate(model, system, corr_prompt)
+        except ProviderError:
+            corr_ms = (perf_counter() - c_start) * 1000
+            final_answer = _safe_fallback_for(retrieval.status, chunk_ids, ver1.issues)
+            final_decision = "ABSTAIN"
+            fallback_used = True
+        else:
+            corr_ms = (perf_counter() - c_start) * 1000
+            corr_usage = c_reply.usage
+            ver2, det_ms2, llm_ver_ms2, v_usage2, v_err2 = await _run_verification(
+                question,
+                c_reply.answer,
+                retrieval.status,
+                evidence_inputs,
+                evidence_text,
+                retrieval.missing_details,
+                verification_mode,
+                provider,
+                model,
+            )
+            det_ms_total += det_ms2
+            llm_ver_ms_total += llm_ver_ms2
+            if v_err2 is None and ver2.decision == "PASS":
+                final_answer = c_reply.answer
+                final_decision = "PASS"
+            else:
+                final_answer = _safe_fallback_for(
+                    retrieval.status,
+                    chunk_ids,
+                    ver2.issues if v_err2 is None else ver1.issues,
+                )
+                final_decision = "ABSTAIN"
+                fallback_used = True
+
+    total_llm_ms = init_ms + corr_ms + llm_ver_ms_total
+    total_latency_ms = retrieval.retrieval_latency_ms + det_ms_total + total_llm_ms
+    ver_in = _sum_optional(
+        [
+            v_usage1.prompt_tokens if v_usage1 else None,
+            v_usage2.prompt_tokens if v_usage2 else None,
+        ]
+    )
+    ver_out = _sum_optional(
+        [
+            v_usage1.completion_tokens if v_usage1 else None,
+            v_usage2.completion_tokens if v_usage2 else None,
+        ]
+    )
+    ver_tot = _sum_optional(
+        [
+            v_usage1.total_tokens if v_usage1 else None,
+            v_usage2.total_tokens if v_usage2 else None,
+        ]
+    )
+
     return Result(
         question,
         model,
-        retrieval.retrieval_latency_ms + llm_latency_ms,
-        "error" if error else "ok",
-        error=error,
-        answer=answer,
-        input_tokens=usage.prompt_tokens if usage else None,
-        output_tokens=usage.completion_tokens if usage else None,
-        total_tokens=usage.total_tokens if usage else None,
-        cached_input_tokens=usage.cached_input_tokens if usage else None,
+        total_latency_ms,
+        "ok",
+        answer=final_answer,
+        input_tokens=_sum_optional(
+            [
+                init_usage.prompt_tokens if init_usage else None,
+                corr_usage.prompt_tokens if corr_usage else None,
+                ver_in,
+            ]
+        ),
+        output_tokens=_sum_optional(
+            [
+                init_usage.completion_tokens if init_usage else None,
+                corr_usage.completion_tokens if corr_usage else None,
+                ver_out,
+            ]
+        ),
+        total_tokens=_sum_optional(
+            [
+                init_usage.total_tokens if init_usage else None,
+                corr_usage.total_tokens if corr_usage else None,
+                ver_tot,
+            ]
+        ),
+        cached_input_tokens=_sum_optional(
+            [
+                init_usage.cached_input_tokens if init_usage else None,
+                corr_usage.cached_input_tokens if corr_usage else None,
+                v_usage1.cached_input_tokens if v_usage1 else None,
+                v_usage2.cached_input_tokens if v_usage2 else None,
+            ]
+        ),
         retrieval_status=retrieval.status,
         retrieved_chunk_ids=chunk_ids,
         retrieval_latency_ms=retrieval.retrieval_latency_ms,
-        llm_latency_ms=llm_latency_ms,
+        llm_latency_ms=total_llm_ms,
         context_tokens=retrieval.context_tokens,
         corrective_retried=retrieval.corrective_retried,
+        verification_mode=verification_mode,
+        initial_answer=init_answer,
+        initial_latency_ms=init_ms,
+        initial_input_tokens=init_usage.prompt_tokens if init_usage else None,
+        initial_output_tokens=init_usage.completion_tokens if init_usage else None,
+        initial_total_tokens=init_usage.total_tokens if init_usage else None,
+        deterministic_verification_ms=det_ms_total,
+        llm_verification_ms=llm_ver_ms_total,
+        verification_input_tokens=ver_in,
+        verification_output_tokens=ver_out,
+        verification_total_tokens=ver_tot,
+        initial_verification_decision=ver1.decision,
+        initial_verification_issues=init_issue_labels,
+        correction_attempted=corr_attempted,
+        correction_latency_ms=corr_ms if corr_attempted else None,
+        correction_input_tokens=corr_usage.prompt_tokens if corr_usage else None,
+        correction_output_tokens=corr_usage.completion_tokens if corr_usage else None,
+        correction_total_tokens=corr_usage.total_tokens if corr_usage else None,
+        final_verification_decision=final_decision,
+        fallback_used=fallback_used,
     )

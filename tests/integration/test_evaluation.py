@@ -85,8 +85,12 @@ def test_dataset_and_wire_contract(tmp_path, monkeypatch):
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
             provider = GroqProvider(client, LLMSettings(BASELINE_MODEL, "test-only"))
-            assert not await evaluate(provider, BASELINE_MODEL, mock=False)
-        assert await evaluate(MockProvider(), BASELINE_MODEL, mock=True)
+            assert not await evaluate(
+                provider, BASELINE_MODEL, mock=False, verification_mode="off"
+            )
+        assert await evaluate(
+            MockProvider(), BASELINE_MODEL, mock=True, verification_mode="off"
+        )
 
     asyncio.run(exercise())
     assert seen == expected_llm_questions
@@ -293,3 +297,32 @@ def test_dataset_requires_evaluate(monkeypatch):
     with pytest.raises(SystemExit) as stopped:
         main()
     assert stopped.value.code == 2
+
+
+def test_deterministic_verification_mode_integration(tmp_path, monkeypatch):
+    for folder in ("eval", "kb"):
+        shutil.copytree(folder, tmp_path / folder)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "chatbot",
+            "--evaluate",
+            "--mock",
+            "--verification",
+            "deterministic",
+            "--output",
+            "results/verified_mock.json",
+        ],
+    )
+    with pytest.raises(SystemExit) as stopped:
+        main()
+    assert stopped.value.code == 0
+    report = json.loads(Path("results/verified_mock.json").read_text(encoding="utf-8"))
+    assert report["verification_mode"] == "deterministic"
+    assert len(report["records"]) == 15
+    assert report["records"][0]["correction_attempted"] is True
+    assert report["records"][0]["fallback_used"] is True
+    assert report["records"][10]["correction_attempted"] is False
+    assert report["records"][10]["final_verification_decision"] == "PASS"
