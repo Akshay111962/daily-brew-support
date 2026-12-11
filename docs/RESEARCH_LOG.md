@@ -1,5 +1,17 @@
 # Engineering research
 
+## Deterministic serving repair and Hinglish completeness — 11 December 2026
+
+Reviewed official Groq, OpenAI, and code-mixed RAG verification practices to fix `H03` (Hinglish Original cold brew serving) without adding LLM calls or weakening verification:
+
+- **Sources**: [Groq prompting](https://console.groq.com/docs/prompting), [Groq reasoning](https://console.groq.com/docs/reasoning), [Groq GPT-OSS 20B model card](https://console.groq.com/docs/model/openai/gpt-oss-20b), [OpenAI evaluation best practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices), [OpenAI graders guide](https://developers.openai.com/api/docs/guides/graders).
+- **Root cause & alternatives compared**:
+  - *A. More restrictive system instructions*: Already tested in Prompts 7–8; `openai/gpt-oss-20b` (`temperature=0`) still generated `"(or any milk alternative)"` on code-mixed Hinglish serving (`H03`).
+  - *B. Improved LLM correction prompts*: Prompt 8 added explicit revision rules, yet the single retry failed verification again (`741.96 ms`, `1,080` extra tokens) and fell back to generic `ABSTAIN`, preserving groundedness while losing serving completeness.
+  - *C. Deterministic evidence-grounded serving repair (selected)*: Mirrors OpenAI's deterministic grader separation—when deterministic verification flags `UNSUPPORTED_CLAIM` on a serving query backed by verified `KB-009a` and `KB-010a` evidence, compose a grounded English or Hinglish response strictly from those chunk facts and re-run `verify_answer(...)` before returning. Takes sub-millisecond time and **0 extra LLM calls**; falls back to the single LLM correction attempt if evidence is incomplete or repair fails verification.
+  - *D. Global template rendering*: Rejected to preserve natural LLM RAG responses across all non-failing topics.
+- **Proven vs experimental**: Deterministic verification and serving repair are 100% deterministic given verified chunks; code-mixed Hinglish detection relies on curated Romanized Hindi markers without external translation APIs.
+
 ## FastAPI chatbot lifecycle, validation, and security — 11 December 2026
 
 Reviewed official documentation for FastAPI lifespan, dependencies, error handling, Pydantic v2 model configuration, and HTTPX async client pooling before integrating Brew Buddy into the HTTP API:

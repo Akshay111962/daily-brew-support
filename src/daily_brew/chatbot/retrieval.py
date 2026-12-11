@@ -28,6 +28,7 @@ _PHRASE_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("kholne ke baad", "after opening"),
     ("isme aur kya add kar sakta hu", "what can i add"),
     ("kaise serve karun", "how to serve"),
+    ("kaise serve karu", "how to serve"),
     ("peena safe hai kya", "safe to drink"),
     ("pregnancy ke time", "during pregnancy"),
     ("kitna caffeine hai", "how much caffeine"),

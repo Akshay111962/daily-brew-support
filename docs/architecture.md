@@ -10,7 +10,8 @@ Uvicorn serves a single FastAPI ASGI application. During lifespan startup the ap
 | `daily_brew.api.services` | `BrewBuddyService` adapter over `chatbot.baseline.ask` and `SlidingWindowRateLimiter` |
 | `daily_brew.chatbot.retrieval` | Atomic chunk validation, FTS5/BM25, normalization, RRF, and CRAG-inspired gating |
 | `daily_brew.chatbot.verification` | Evidence-contract verification (`PASS`, `REVISE`, `ABSTAIN`) and optional LLM verifier |
-| `daily_brew.chatbot.baseline` | RAG + verification orchestration, single-pass correction, and CLI benchmark runner |
+| `daily_brew.chatbot.response_repair` | Deterministic, evidence-bound serving repair for unsupported additions on `KB-009a`/`KB-010a` |
+| `daily_brew.chatbot.baseline` | RAG + verification + deterministic repair orchestration, single-pass correction, and CLI runner |
 | `daily_brew.core.config` | Immutable settings (`Settings`, `LLMSettings`, `APISettings`) across env, `.env`, and defaults |
 | `daily_brew.core.logging` | JSON formatting and application-scoped stderr handler |
 | `tests/unit` | Configuration precedence, retrieval metrics, verification contracts, and chatbot error paths |

@@ -126,6 +126,17 @@ async def test_chat_contract_lifecycle_and_flows(anyio_backend, tmp_path, monkey
                     "ice ke upar. Milk (or milk alternative) add karein; ready to "
                     "drink hai, dilution optional hai."
                 )
+        elif "ratio" in user_msg.lower() and "homemade" in user_msg.lower():
+            if "Previous draft" in user_msg:
+                text = (
+                    "Mix 1 part coarse-ground coffee with 8 parts cold water, steep "
+                    "in the fridge for 12–16 hours, then strain."
+                )
+            else:
+                text = (
+                    "Mix 1 part coarse-ground coffee with 8 parts cold water and "
+                    "steep in the fridge for 12–16 hours."
+                )
         elif "caffeine" in user_msg.lower() and "coffee mein" in user_msg.lower():
             text = "Which product do you mean?"
         else:
@@ -231,12 +242,26 @@ async def test_chat_contract_lifecycle_and_flows(anyio_backend, tmp_path, monkey
                 assert r_partial.json()["retrieval_status"] == "PARTIAL"
                 assert r_partial.json()["verification_decision"] == "PASS"
 
-                r_corrected = await client.post(
+                r_repaired = await client.post(
                     "/api/v1/chat",
                     headers=headers,
                     json={
                         "question": "Original bottled cold brew ko kaise serve karun? "
                         "Isme aur kya add kar sakta hu?"
+                    },
+                )
+                assert r_repaired.status_code == 200
+                assert r_repaired.json()["status"] == "answered"
+                assert r_repaired.json()["correction_attempted"] is False
+                assert r_repaired.json()["verification_decision"] == "PASS"
+                assert "milk alternative" not in r_repaired.json()["answer"].lower()
+
+                r_corrected = await client.post(
+                    "/api/v1/chat",
+                    headers=headers,
+                    json={
+                        "question": "What's the coffee-to-water ratio and steeping "
+                        "time for homemade cold brew?"
                     },
                 )
                 assert r_corrected.status_code == 200

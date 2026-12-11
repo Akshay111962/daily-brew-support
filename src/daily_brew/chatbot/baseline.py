@@ -3,6 +3,7 @@ from pathlib import Path
 from time import perf_counter
 
 from daily_brew.chatbot.provider import Provider, ProviderError, Usage
+from daily_brew.chatbot.response_repair import repair_serving_response
 from daily_brew.chatbot.retrieval import (
     DEFAULT_KB_PATH,
     ChunkRecord,
@@ -105,6 +106,9 @@ class Result:
     correction_total_tokens: int | None = None
     final_verification_decision: str | None = None
     fallback_used: bool = False
+    repair_attempted: bool = False
+    repair_succeeded: bool = False
+    repair_latency_ms: float | None = None
 
 
 def _build_system_prompt(evidence_text: str, missing_details: tuple[str, ...]) -> str:
@@ -401,6 +405,9 @@ async def ask(
     final_answer = init_answer
     final_decision = ver1.decision
     fallback_used = False
+    repair_attempted = False
+    repair_succeeded = False
+    repair_latency_ms: float | None = None
     corr_attempted = False
     corr_ms = 0.0
     corr_usage: Usage | None = None
@@ -412,22 +419,21 @@ async def ask(
         final_answer = _safe_fallback_for(retrieval.status, chunk_ids, ver1.issues)
         fallback_used = True
     elif ver1.decision == "REVISE":
-        corr_attempted = True
-        corr_prompt = _build_correction_prompt(question, init_answer, ver1.issues)
-        c_start = perf_counter()
-        try:
-            c_reply = await provider.generate(model, system, corr_prompt)
-        except ProviderError:
-            corr_ms = (perf_counter() - c_start) * 1000
-            final_answer = _safe_fallback_for(retrieval.status, chunk_ids, ver1.issues)
-            final_decision = "ABSTAIN"
-            fallback_used = True
-        else:
-            corr_ms = (perf_counter() - c_start) * 1000
-            corr_usage = c_reply.usage
-            ver2, det_ms2, llm_ver_ms2, v_usage2, v_err2 = await _run_verification(
+        repaired = repair_serving_response(
+            question, retrieval.status, evidence_inputs, ver1.issues
+        )
+        if repaired is not None:
+            repair_attempted = True
+            repair_latency_ms = repaired.repair_latency_ms
+            (
+                rep_ver,
+                rep_det_ms,
+                rep_llm_ms,
+                rep_usage,
+                rep_err,
+            ) = await _run_verification(
                 question,
-                c_reply.answer,
+                repaired.answer,
                 retrieval.status,
                 evidence_inputs,
                 evidence_text,
@@ -436,22 +442,63 @@ async def ask(
                 provider,
                 model,
             )
-            det_ms_total += det_ms2
-            llm_ver_ms_total += llm_ver_ms2
-            if v_err2 is None and ver2.decision == "PASS":
-                final_answer = c_reply.answer
+            det_ms_total += rep_det_ms
+            llm_ver_ms_total += rep_llm_ms
+            if rep_usage is not None:
+                v_usage2 = rep_usage
+            if rep_err is None and rep_ver.decision == "PASS":
+                repair_succeeded = True
+                final_answer = repaired.answer
                 final_decision = "PASS"
-            else:
+
+        if not repair_succeeded:
+            corr_attempted = True
+            corr_prompt = _build_correction_prompt(question, init_answer, ver1.issues)
+            c_start = perf_counter()
+            try:
+                c_reply = await provider.generate(model, system, corr_prompt)
+            except ProviderError:
+                corr_ms = (perf_counter() - c_start) * 1000
                 final_answer = _safe_fallback_for(
-                    retrieval.status,
-                    chunk_ids,
-                    ver2.issues if v_err2 is None else ver1.issues,
+                    retrieval.status, chunk_ids, ver1.issues
                 )
                 final_decision = "ABSTAIN"
                 fallback_used = True
+            else:
+                corr_ms = (perf_counter() - c_start) * 1000
+                corr_usage = c_reply.usage
+                ver2, det_ms2, llm_ver_ms2, v_usage2, v_err2 = await _run_verification(
+                    question,
+                    c_reply.answer,
+                    retrieval.status,
+                    evidence_inputs,
+                    evidence_text,
+                    retrieval.missing_details,
+                    verification_mode,
+                    provider,
+                    model,
+                )
+                det_ms_total += det_ms2
+                llm_ver_ms_total += llm_ver_ms2
+                if v_err2 is None and ver2.decision == "PASS":
+                    final_answer = c_reply.answer
+                    final_decision = "PASS"
+                else:
+                    final_answer = _safe_fallback_for(
+                        retrieval.status,
+                        chunk_ids,
+                        ver2.issues if v_err2 is None else ver1.issues,
+                    )
+                    final_decision = "ABSTAIN"
+                    fallback_used = True
 
     total_llm_ms = init_ms + corr_ms + llm_ver_ms_total
-    total_latency_ms = retrieval.retrieval_latency_ms + det_ms_total + total_llm_ms
+    total_latency_ms = (
+        retrieval.retrieval_latency_ms
+        + (repair_latency_ms or 0.0)
+        + det_ms_total
+        + total_llm_ms
+    )
     ver_in = _sum_optional(
         [
             v_usage1.prompt_tokens if v_usage1 else None,
@@ -532,4 +579,7 @@ async def ask(
         correction_total_tokens=corr_usage.total_tokens if corr_usage else None,
         final_verification_decision=final_decision,
         fallback_used=fallback_used,
+        repair_attempted=repair_attempted,
+        repair_succeeded=repair_succeeded,
+        repair_latency_ms=repair_latency_ms,
     )

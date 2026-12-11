@@ -128,13 +128,13 @@ def test_ask_correction_succeeds_on_second_attempt():
             calls += 1
             if calls == 1:
                 return Reply(
-                    "Original is ready to drink. Serve chilled, straight or over ice. "
-                    "Add milk (or a milk alternative); dilution is optional.",
+                    "Mix 1 part coarse-ground coffee with 8 parts cold water and "
+                    "steep in the fridge for 12–16 hours.",
                     None,
                 )
             return Reply(
-                "Original bottled cold brew is ready to drink. Serve chilled, straight "
-                "or over ice. Add milk to taste; dilution is optional.",
+                "Mix 1 part coarse-ground coffee with 8 parts cold water, steep in "
+                "the fridge for 12–16 hours, then strain.",
                 None,
             )
 
@@ -142,7 +142,8 @@ def test_ask_correction_succeeds_on_second_attempt():
     try:
         result = asyncio.run(
             ask(
-                "How do you suggest serving bottled Original?",
+                "What's the coffee-to-water ratio and steeping time for "
+                "homemade cold brew?",
                 SelfCorrectingProvider(),
                 BASELINE_MODEL,
                 retriever=retriever,
@@ -154,11 +155,12 @@ def test_ask_correction_succeeds_on_second_attempt():
 
     assert calls == 2
     assert result.status == "ok"
+    assert result.repair_attempted is False
     assert result.correction_attempted is True
     assert result.initial_verification_decision == "REVISE"
     assert result.final_verification_decision == "PASS"
     assert result.fallback_used is False
-    assert "milk alternative" not in (result.answer or "")
+    assert "strain" in (result.answer or "").lower()
 
 
 def test_ask_correction_failure_triggers_safe_abstention_without_loops():
@@ -384,23 +386,17 @@ def test_h04_still_rejects_unsupported_refrigeration_claims(bad_claim):
     assert any(i.category == "UNSUPPORTED_CLAIM" for i in res.issues)
 
 
-def test_h03_hinglish_correction_preserves_valid_serving_facts():
-    captured_prompts = []
+def test_h03_deterministic_repair_fixes_hinglish_in_one_llm_call():
+    calls = 0
 
-    class HinglishCorrectingProvider:
+    class HinglishLeakProvider:
         async def generate(self, model: str, system: str, question: str) -> Reply:
-            captured_prompts.append(question)
-            if len(captured_prompts) == 1:
-                return Reply(
-                    "Original bottled cold brew ko chilled serve karein, straight ya "
-                    "ice ke upar. Milk (ya milk alternative) add karein; ready to "
-                    "drink hai, dilution optional hai.",
-                    None,
-                )
+            nonlocal calls
+            calls += 1
             return Reply(
                 "Original bottled cold brew ko chilled serve karein, straight ya "
-                "ice ke upar. Taste ke liye milk add kar sakte hain; ready to "
-                "drink hai aur dilution optional hai.",
+                "ice ke upar. Milk (ya milk alternative) add karein; ready to "
+                "drink hai, dilution optional hai.",
                 None,
             )
 
@@ -408,15 +404,18 @@ def test_h03_hinglish_correction_preserves_valid_serving_facts():
         ask(
             "Original bottled cold brew ko kaise serve karun? "
             "Isme aur kya add kar sakta hu?",
-            HinglishCorrectingProvider(),
+            HinglishLeakProvider(),
             BASELINE_MODEL,
             verification_mode="deterministic",
         )
     )
-    assert len(captured_prompts) == 2
-    assert "Preserve all valid documented facts" in captured_prompts[1]
-    assert res.correction_attempted is True
+    assert calls == 1
+    assert res.repair_attempted is True
+    assert res.repair_succeeded is True
+    assert res.correction_attempted is False
     assert res.final_verification_decision == "PASS"
     assert res.fallback_used is False
     assert "milk" in (res.answer or "").lower()
     assert "milk alternative" not in (res.answer or "").lower()
+    assert "chilled" in (res.answer or "").lower()
+    assert "dilution" in (res.answer or "").lower()
