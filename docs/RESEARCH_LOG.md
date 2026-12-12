@@ -1,5 +1,10 @@
 # Engineering research
 
+## Prompt 21 academic hosting release review — 12 December 2026
+
+- The browser delivery review identified Tailwind CSS and Vite modulepreload code in the production build. The corresponding MIT texts now accompany the existing web notices. The release decision scopes distribution and records separate review for any runtime image distribution. [Release decision](prompt21-release-decision.md)
+- Reviewed the Debian tracker entries for the two highest Scout findings and Render's source-build workflow. The local image can be tied to the assessed source through a rebuilt digest. Render's managed source build requires deployed-commit evidence and separate approval of the provenance gap. [Debian Perl tracking](https://security-tracker.debian.org/tracker/CVE-2026-148636) · [Debian tar tracking](https://security-tracker.debian.org/tracker/CVE-2025-45582) · [Render Docker builds](https://render.com/docs/docker)
+
 ## Prompt 20 Render free-tier hosting — 12 December 2026
 
 - The Free web instance has 512 MB RAM and 0.1 CPU. A workspace shares 750 running instance-hours per month. The web service sleeps after 15 minutes without inbound traffic and takes about a minute to wake. Hobby includes 5 GB of outbound transfer and 500 Starter build minutes monthly. Without a payment method, exhausting those allowances suspends Free services or pauses builds respectively. Free instances use an ephemeral filesystem. [Free tier](https://render.com/docs/free) · [Pricing](https://render.com/pricing) · [Build pipeline](https://render.com/docs/build-pipeline) · [Disks](https://render.com/docs/disks)

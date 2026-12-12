@@ -21,6 +21,14 @@ Fill entries as events occur. Link to a diff, test, issue or review that support
 
 ## Independent engineering decision
 
+### Prompt 21 notice verification
+
+The first draft included unrelated Vite build-tool dependency notices because it
+searched for the end of the MIT text by phrase. Inspection showed extra package
+headings. The release notice now uses the upstream Vite core license section and
+matches both package versions to the lock file. The notice endpoint returned the
+exact final file in the rebuilt candidate.
+
 ### Prompt 20 verification observations
 
 The initial startup wrapper caught row validation errors while malformed CSV headers
