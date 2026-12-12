@@ -40,11 +40,13 @@ RUN --mount=type=bind,from=uv,source=/uv,target=/usr/local/bin/uv \
     && install -d -o brew -g brew /app/data
 COPY src/ ./src/
 COPY kb/ ./kb/
+COPY data/orders.csv data/tickets.csv ./demo/
 COPY scripts/import_support_data.py ./scripts/
 COPY scripts/backup_support_db.py scripts/verify_support_db_backup.py ./scripts/
 COPY --from=frontend /build/dist ./frontend/dist
+COPY THIRD_PARTY_NOTICES ./
 USER 10001:10001
 EXPOSE 8000
 STOPSIGNAL SIGTERM
-HEALTHCHECK --interval=30s --timeout=3s --start-period=15s CMD ["python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
-CMD ["uvicorn","daily_brew.api.main:app","--app-dir","src","--host","0.0.0.0","--port","8000","--workers","1","--no-proxy-headers","--no-access-log"]
+HEALTHCHECK --interval=30s --timeout=3s --start-period=15s CMD ["python","-c","import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.getenv('PORT', '8000') + '/health', timeout=2).close()"]
+CMD ["sh","-c","exec uvicorn daily_brew.api.main:app --app-dir src --host 0.0.0.0 --port \"${PORT:-8000}\" --workers 1 --no-proxy-headers --no-access-log --timeout-graceful-shutdown 20"]

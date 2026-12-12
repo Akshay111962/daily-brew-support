@@ -10,6 +10,7 @@ from redis.asyncio import Redis
 ABSOLUTE = 8 * 3600
 IDLE = 30 * 60
 WINDOW = 60
+DAY_WINDOW = 24 * 3600
 
 
 def verifier(token: str) -> str:
@@ -20,7 +21,9 @@ class AccessStore(Protocol):
     async def issue(self, token: str, csrf: str) -> None: ...
     async def session(self, token: str) -> str | None: ...
     async def revoke(self, token: str) -> None: ...
-    async def quota(self, bucket: str, maximum: int) -> int: ...
+    async def quota(
+        self, bucket: str, maximum: int, window_seconds: int = WINDOW
+    ) -> int: ...
 
 
 class DevelopmentAccessStore:
@@ -49,11 +52,13 @@ class DevelopmentAccessStore:
     async def revoke(self, token: str) -> None:
         self.sessions.pop(verifier(token), None)
 
-    async def quota(self, bucket: str, maximum: int) -> int:
+    async def quota(
+        self, bucket: str, maximum: int, window_seconds: int = WINDOW
+    ) -> int:
         now = time()
         count, expiry = self.windows.get(bucket, (0, now))
         if expiry <= now:
-            count, expiry = 0, now + WINDOW
+            count, expiry = 0, now + window_seconds
         if count >= maximum:
             return ceil(expiry - now)
         self.windows[bucket] = count + 1, expiry
@@ -117,7 +122,9 @@ class RedisAccessStore:
     async def revoke(self, token: str) -> None:
         await self.client.delete(self.key("session", verifier(token)))
 
-    async def quota(self, bucket: str, maximum: int) -> int:
+    async def quota(
+        self, bucket: str, maximum: int, window_seconds: int = WINDOW
+    ) -> int:
         return await self.client.eval(
-            _QUOTA, 1, self.key("quota", bucket), maximum, WINDOW
+            _QUOTA, 1, self.key("quota", bucket), maximum, window_seconds
         )

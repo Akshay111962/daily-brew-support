@@ -8,6 +8,7 @@ export default defineConfig({
     proxy: {
       "/api": "http://127.0.0.1:8000",
       "/ready": "http://127.0.0.1:8000",
+      "/third-party-notices.txt": "http://127.0.0.1:8000",
     },
   },
   test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}"] },

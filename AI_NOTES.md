@@ -21,6 +21,20 @@ Fill entries as events occur. Link to a diff, test, issue or review that support
 
 ## Independent engineering decision
 
+### Prompt 20 verification observations
+
+The initial startup wrapper caught row validation errors while malformed CSV headers
+raised a plain `ValueError`. A failure-path test caught that distinction. The startup
+wrapper now reports a fixed error and startup stops before any synthetic rows are
+written. The first harness also reintroduced the Starlette TestClient warning from
+AI mistake 1. The deployment tests use HTTPX ASGI transport with an explicit
+lifespan. The first container rehearsal stopped polling before Uvicorn had
+finished starting under the 0.1 CPU limit. A longer startup window verified
+the original entry point and selected port. The final Docker context probe
+showed the frontend directory allowlist also admitted generated local
+files. Explicit child filters restrict the context to the build inputs.
+[Deployment tests](tests/integration/test_render_demo.py)
+
 ### Prompt 19 verification observation
 
 The first-stream refresh regression returned an empty history even though the SSE response had completed. The browser received one session token and the generator saved the turn under a different token. Reusing the prepared session fixed the regression. Chromium then restored the live history, and separate HTTPS checks verified persistence through worker replacement and retry after a partial stream. [Acceptance evidence](docs/prompt19-live-acceptance.md)

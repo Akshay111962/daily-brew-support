@@ -3,6 +3,7 @@ from __future__ import annotations
 import hmac
 import json
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -20,7 +21,20 @@ router = APIRouter(prefix="/api/v1", tags=["chat"])
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
 _PROVIDER_ERROR_MAP: dict[str, tuple[int, str]] = {
-    "rate_limited": (429, "Upstream LLM rate limit exceeded"),
+    "rate_limited": (
+        429,
+        "Brew Buddy's AI limit has been reached. "
+        "Try a catalogue question or come back later.",
+    ),
+    "budget_unavailable": (
+        503,
+        "Brew Buddy's AI is temporarily unavailable. "
+        "You can still ask about the catalogue.",
+    ),
+    "prompt_budget_exceeded": (
+        422,
+        "This question is too large for the demo AI. Try a shorter question.",
+    ),
     "timeout": (504, "Upstream LLM request timed out"),
     "connection_error": (503, "Upstream LLM service is unavailable"),
     "provider_unavailable": (503, "Upstream LLM service is unavailable"),
@@ -91,7 +105,12 @@ def _result_to_chat_response(result: Result, request: Request) -> ChatResponse:
             code, (502, "Upstream LLM request failed")
         )
         logger.warning("Chat request failed: code=%s status=%s", code, status_code)
-        raise HTTPException(status_code=status_code, detail=detail)
+        headers = (
+            {"Retry-After": str(result.retry_after_seconds)}
+            if result.retry_after_seconds is not None
+            else None
+        )
+        raise HTTPException(status_code=status_code, detail=detail, headers=headers)
 
     is_abstained = (
         result.retrieval_status == "UNSUPPORTED"
@@ -139,28 +158,37 @@ def build_sse_response(
     cookie_secure: bool = False,
 ) -> StreamingResponse:
     async def _generate() -> AsyncIterator[str]:
-        async for kind, data in service.stream_with_session(
+        stream = service.stream_with_session(
             payload.question,
             session=session,
             history=payload.history or None,
-        ):
-            if kind == "delta":
-                yield _sse_event("delta", {"content": str(data)})
-            elif kind == "done" and isinstance(data, Result):
-                if data.status == "error":
-                    code = data.error or "provider_error"
-                    _, detail = _PROVIDER_ERROR_MAP.get(
-                        code, (502, "Upstream LLM request failed")
-                    )
-                    request.app.state.logger.warning(
-                        "Chat stream failed: code=%s",
-                        code,
-                        extra={"provider_ms": data.llm_latency_ms},
-                    )
-                    yield _sse_event("error", {"detail": detail})
-                    return
-                chat_resp = _result_to_chat_response(data, request)
-                yield _sse_event("done", chat_resp.model_dump())
+        )
+        async with aclosing(stream):
+            async for kind, data in stream:
+                if kind == "delta":
+                    yield _sse_event("delta", {"content": str(data)})
+                elif kind == "done" and isinstance(data, Result):
+                    if data.status == "error":
+                        code = data.error or "provider_error"
+                        status, detail = _PROVIDER_ERROR_MAP.get(
+                            code, (502, "Upstream LLM request failed")
+                        )
+                        request.app.state.logger.warning(
+                            "Chat stream failed: code=%s",
+                            code,
+                            extra={"provider_ms": data.llm_latency_ms},
+                        )
+                        yield _sse_event(
+                            "error",
+                            {
+                                "detail": detail,
+                                "status": status,
+                                "retry_after_seconds": data.retry_after_seconds,
+                            },
+                        )
+                        return
+                    chat_resp = _result_to_chat_response(data, request)
+                    yield _sse_event("done", chat_resp.model_dump())
 
     resp = StreamingResponse(
         _generate(),
