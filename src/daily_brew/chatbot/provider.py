@@ -164,7 +164,7 @@ class GroqProvider:
 
     async def generate_stream(
         self, model: str, system: str, question: str
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[str | Usage]:
         payload: dict[str, Any] = {
             "model": model,
             "messages": [
@@ -194,27 +194,47 @@ class GroqProvider:
                     if not response.is_success:
                         raise ProviderError("provider_rejected_request")
                     emitted = False
+                    completed = False
+                    usage: Usage | None = None
                     async for raw_line in response.aiter_lines():
                         line = raw_line.strip()
                         if not line or not line.startswith("data: "):
                             continue
                         data_str = line[6:].strip()
                         if data_str == "[DONE]":
+                            completed = True
                             break
                         try:
                             chunk = json.loads(data_str)
                         except json.JSONDecodeError:
                             raise ProviderError("invalid_provider_response") from None
+                        if not isinstance(chunk, dict):
+                            raise ProviderError("invalid_provider_response")
+                        extension = chunk.get("x_groq")
+                        usage_data = chunk.get("usage")
+                        if not usage_data and isinstance(extension, dict):
+                            usage_data = extension.get("usage")
+                        if usage_data:
+                            try:
+                                usage = Usage.model_validate(usage_data)
+                            except ValidationError:
+                                raise ProviderError(
+                                    "invalid_provider_response"
+                                ) from None
                         choices = chunk.get("choices") or []
                         if not choices:
                             continue
+                        if choices[0].get("finish_reason") == "length":
+                            raise ProviderError("incomplete_answer", usage)
                         delta = choices[0].get("delta") or {}
                         content = delta.get("content") or ""
                         if content:
                             emitted = True
                             yield content
-                    if not emitted:
-                        raise ProviderError("invalid_provider_response")
+                    if not emitted or not completed:
+                        raise ProviderError("incomplete_answer", usage)
+                    if usage is not None:
+                        yield usage
         except (TimeoutError, httpx.TimeoutException):
             raise ProviderError("timeout") from None
         except httpx.RequestError:

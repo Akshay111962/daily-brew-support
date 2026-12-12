@@ -8,9 +8,49 @@ import pytest
 from daily_brew.chatbot.__main__ import _resolve_dataset, _resolve_output
 from daily_brew.chatbot.baseline import ABSTENTION_ANSWER, INSTRUCTIONS, ask
 from daily_brew.chatbot.knowledge import load_knowledge
-from daily_brew.chatbot.provider import GroqProvider, Reply
+from daily_brew.chatbot.provider import GroqProvider, ProviderError, Reply, Usage
 from daily_brew.chatbot.retrieval import KnowledgeRetriever
 from daily_brew.core.config import BASELINE_MODEL, LLMSettings
+
+
+@pytest.mark.parametrize("terminated", [True, False])
+def test_groq_stream_requires_terminal_event_and_retains_usage(
+    terminated: bool,
+) -> None:
+    frames = [
+        {"choices": [{"delta": {"content": "Coffee"}}]},
+        {
+            "choices": [{"finish_reason": "stop"}],
+            "x_groq": {
+                "usage": {
+                    "prompt_tokens": 8,
+                    "completion_tokens": 2,
+                    "total_tokens": 10,
+                }
+            },
+        },
+    ]
+    body = "".join(f"data: {json.dumps(frame)}\n\n" for frame in frames)
+    if terminated:
+        body += "data: [DONE]\n\n"
+
+    async def exercise() -> list[str | Usage]:
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, text=body))
+        async with httpx.AsyncClient(transport=transport) as client:
+            provider = GroqProvider(client, LLMSettings(BASELINE_MODEL, "test-only"))
+            return [
+                event
+                async for event in provider.generate_stream(BASELINE_MODEL, "", "Hi")
+            ]
+
+    if not terminated:
+        with pytest.raises(ProviderError, match="incomplete_answer"):
+            asyncio.run(exercise())
+        return
+    text, usage = asyncio.run(exercise())
+    assert text == "Coffee"
+    assert isinstance(usage, Usage)
+    assert usage.total_tokens == 10
 
 
 @pytest.mark.parametrize("issue", ["duplicate", "missing", "blank", "id", "empty"])

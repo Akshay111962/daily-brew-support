@@ -1276,11 +1276,15 @@ async def stream_ask(
 
     if route.intent == "GENERAL_KNOWLEDGE" and hasattr(provider, "generate_stream"):
         chunks: list[str] = []
+        stream_usage: Usage | None = None
         llm_start = perf_counter()
         try:
             async for delta in provider.generate_stream(  # type: ignore[attr-defined]
                 model, DIRECT_LLM_INSTRUCTIONS, resolution.resolved_question
             ):
+                if isinstance(delta, Usage):
+                    stream_usage = delta
+                    continue
                 chunks.append(delta)
                 yield ("delta", delta)
         except ProviderError as exc:
@@ -1309,6 +1313,12 @@ async def stream_ask(
             (perf_counter() - route_start) * 1000,
             "ok",
             answer=full_answer,
+            input_tokens=stream_usage.prompt_tokens if stream_usage else None,
+            output_tokens=stream_usage.completion_tokens if stream_usage else None,
+            total_tokens=stream_usage.total_tokens if stream_usage else None,
+            cached_input_tokens=(
+                stream_usage.cached_input_tokens if stream_usage else None
+            ),
             retrieval_status="DIRECT_LLM",
             retrieved_chunk_ids=[],
             retrieval_latency_ms=0.0,

@@ -1,5 +1,7 @@
 # Daily Brew
 
+[Brew Buddy live acceptance and Redis rehearsal](docs/prompt19-live-acceptance.md)
+
 Daily Brew is a take-home project built with Python 3.13, FastAPI, React, TypeScript and Vite.
 
 - **Part B · Brew Buddy** combines four query execution routes — deterministic social/navigation handlers (`DETERMINISTIC`), Direct LLM general knowledge (`DIRECT_LLM`), a synthetic demo business SQLite database (`daily_brew.business`, covering 5 products, 3 Ahmedabad/Gandhinagar outlets, inventory levels, and active/expired promotional offers via `DATABASE`), and hybrid sparse RAG + verification + deterministic response repair (`RAG`/`SAFE_HANDLER`) — backed by server-side Redis session memory (`daily_brew.chatbot.memory` with 30-minute idle + 24-hour absolute TTL) and SSE response streaming. It offers support when the available evidence cannot answer a business or policy question.

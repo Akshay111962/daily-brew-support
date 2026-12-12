@@ -16,6 +16,8 @@ from daily_brew.chatbot.provider import Provider
 from daily_brew.chatbot.retrieval import KnowledgeRetriever
 from daily_brew.chatbot.verification import VerificationMode
 
+ChatSession = tuple[str, ConversationMemory, str]
+
 
 class BrewBuddyService:
     def __init__(
@@ -53,9 +55,7 @@ class BrewBuddyService:
             business_service=self.business_service,
         )
 
-    async def load_or_create_memory(
-        self, token: str | None
-    ) -> tuple[str, ConversationMemory, str]:
+    async def load_or_create_memory(self, token: str | None) -> ChatSession:
         if self.memory_store is None:
             fresh = generate_session_token()
             return fresh, ConversationMemory.new(fresh), "ephemeral_dev"
@@ -104,10 +104,10 @@ class BrewBuddyService:
         self,
         question: str,
         *,
-        session_token: str | None = None,
+        session: ChatSession | None = None,
         history: Sequence[ChatHistoryTurn] | None = None,
-    ) -> AsyncIterator[tuple[str, str | Result, str]]:
-        token, mem, load_status = await self.load_or_create_memory(session_token)
+    ) -> AsyncIterator[tuple[str, str | Result]]:
+        token, mem, load_status = session if session else (None, None, None)
         async for kind, data in stream_ask(
             question,
             self.provider,
@@ -121,11 +121,16 @@ class BrewBuddyService:
         ):
             if kind == "done" and isinstance(data, Result):
                 mem_status = load_status
-                if self.memory_store is not None and data.status == "ok":
+                if (
+                    self.memory_store is not None
+                    and token is not None
+                    and mem is not None
+                    and data.status == "ok"
+                ):
                     save_res = await self.memory_store.save(token, mem)
                     mem_status = save_res.status
                     if load_status == "degraded":
                         mem_status = "degraded"
-                yield ("done", replace(data, memory_status=mem_status), token)
+                yield ("done", replace(data, memory_status=mem_status))
             else:
-                yield (kind, data, token)
+                yield (kind, data)

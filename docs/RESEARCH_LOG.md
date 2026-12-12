@@ -1,5 +1,11 @@
 # Engineering research
 
+## Prompt 19 integration acceptance — 12 December 2026
+
+- Used a real provider only for the bounded acceptance journey. Kept Chromium and the browser-to-FastAPI SSE connection real when substituting a provider for repeatable failure and concurrency checks. SSE completion requires a terminal event. Direct responses can stream progressively, while documented answers wait for evidence verification. [Groq streaming](https://console.groq.com/docs/text-chat) · [SSE framing](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events) · [Playwright network](https://playwright.dev/docs/network)
+- Used HTTPX ASGI transport for the first-turn regression and a socket-based browser run for rendering, TLS, timing and worker replacement. ASGI transport covers the request contract without measuring actual delivery timing. [FastAPI async tests](https://fastapi.tiangolo.com/advanced/async-tests/) · [FastAPI worker deployment](https://fastapi.tiangolo.com/deployment/server-workers/)
+- Used authenticated Redis with AOF on a dedicated volume, existing atomic idle and absolute expiry, and two independent browser contexts. The worker shares Redis state through a lifespan-managed async client. Test expiry on isolated keys, and test Docker liveness separately from dependency readiness. [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/) · [Redis async client lifecycle](https://redis.readthedocs.io/en/stable/examples/asyncio_examples.html) · [Docker HEALTHCHECK](https://docs.docker.com/reference/dockerfile/#healthcheck) · [OWASP session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
+
 ## Prompt 18 hybrid AI routing, persistent Redis memory, business DB, and SSE — 12 December 2026
 
 Researched current official practices for Groq streaming, FastAPI Server-Sent Events (SSE), Redis sliding+absolute session TTLs via Lua, SQLite schema migrations, and OWASP LLM01/LLM08 memory security:

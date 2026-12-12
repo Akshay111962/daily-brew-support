@@ -21,6 +21,10 @@ Fill entries as events occur. Link to a diff, test, issue or review that support
 
 ## Independent engineering decision
 
+### Prompt 19 verification observation
+
+The first-stream refresh regression returned an empty history even though the SSE response had completed. The browser received one session token and the generator saved the turn under a different token. Reusing the prepared session fixed the regression. Chromium then restored the live history, and separate HTTPS checks verified persistence through worker replacement and retry after a partial stream. [Acceptance evidence](docs/prompt19-live-acceptance.md)
+
 ### SQLite instead of PostgreSQL
 
 The project author chose SQLite with indexed queries for the internal order-tracking system. The assignment initially required about 1,000 orders. PostgreSQL would have added infrastructure and deployment complexity. SQLite supports indexing, transactions and WAL mode without a separate database server. The author chose to validate performance through a benchmark before adding that infrastructure.

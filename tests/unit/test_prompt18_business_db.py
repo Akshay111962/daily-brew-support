@@ -174,3 +174,31 @@ def test_business_service_queries_and_resolvers(tmp_path: Path) -> None:
     )
     assert "Daily Brew Ahmedabad Central" in outlet_inv.answer
     assert "In stock" in outlet_inv.answer
+
+
+def test_cold_preference_and_outlet_followup_use_available_stock(
+    tmp_path: Path,
+) -> None:
+    repo = _repo(tmp_path)
+    service = BusinessService(repo)
+
+    cold = service.handle_recommendation(temperature_preference="cold", budget_inr=175)
+    assert cold.active_product_id == "original_cold_brew"
+    assert "₹149" in cold.answer
+    assert cold.pending_question == "preparation"
+    assert not service.handle_recommendation(
+        temperature_preference="cold", budget_inr=100
+    ).products
+
+    product_id = "vanilla_cold_brew"
+    stock = repo.get_product_outlet_availability(product_id)
+    result = service.handle_outlet_query(product_id=product_id, asking_inventory=True)
+    assert "fictional demo" in result.answer
+    assert {outlet.outlet_id for outlet in result.outlets} == {
+        view.outlet.outlet_id for view in stock if view.stock_quantity
+    }
+    for view in stock:
+        if view.stock_quantity:
+            assert f"{view.outlet.name} ({view.stock_quantity} units)" in result.answer
+        else:
+            assert view.outlet.name not in result.suggested_followups

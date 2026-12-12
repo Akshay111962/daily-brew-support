@@ -3,10 +3,28 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { Website } from "./Website";
 import { Staff } from "./Staff";
+import { sendChatWithStream } from "./api";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+test("a stream without a final event rejects its partial answer", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response('event: delta\ndata: {"content":"Partial"}\n\n', {
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+    ),
+  );
+  const onDelta = vi.fn();
+  await expect(
+    sendChatWithStream({ question: "Tell me about coffee" }, onDelta),
+  ).rejects.toMatchObject({ status: 502 });
+  expect(onDelta).toHaveBeenCalledWith("Partial");
 });
 
 test("navigation opens on demand and follows the guide anchor", async () => {

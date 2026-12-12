@@ -373,6 +373,12 @@ async def test_sse_streaming_validation_auth_and_rate_limiting(
             assert done_payload["execution_route"] == "DIRECT_LLM"
             assert "Artificial intelligence" in done_payload["answer"]
 
+            restored = await client.get("/api/v1/browser/chat/session")
+            assert [m["role"] for m in restored.json()["messages"]] == [
+                "user",
+                "assistant",
+            ]
+
             # Protected API streaming requires valid bearer API key.
             unauth = await client.post(
                 "/api/v1/chat/stream",

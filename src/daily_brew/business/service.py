@@ -439,47 +439,43 @@ class BusinessService:
                 ),
             )
 
-        # Follow guided cold-coffee flow if temp is cold without prep.
-        if temperature_preference == "cold" and preparation_preference == "unknown":
-            return BusinessQueryResponse(
-                answer=(
-                    "Great! Do you prefer ready-to-drink cold brew or making cold "
-                    "brew at home?"
-                ),
-                pending_question="preparation",
-                suggested_followups=("Ready to drink", "Making it at home"),
-            )
-
-        if preparation_preference == "ready_to_drink" or (
-            temperature_preference == "cold"
-            and preparation_preference == "ready_to_drink"
-        ):
+        clarify_cold = (
+            temperature_preference == "cold" and preparation_preference == "unknown"
+        )
+        if clarify_cold or preparation_preference == "ready_to_drink":
             candidates = self.repository.list_products(
                 category="cold_brew",
                 max_price_inr=budget_inr,
                 in_stock_only=True,
                 order_by_popularity=True,
             )
-            chosen = (
-                candidates[0]
-                if candidates
-                else self.repository.get_product("original_cold_brew")
-            )
-            assert chosen is not None
+            if not candidates:
+                return BusinessQueryResponse(
+                    answer="No ready-to-drink cold brew matches your demo stock and "
+                    "budget filters. Would you like help brewing coffee at home?",
+                    pending_question="preparation",
+                    suggested_followups=("Making it at home",),
+                )
+            chosen = candidates[0]
             avail = _AVAILABILITY_LABELS[chosen.availability].lower()
+            answer = (
+                f"Our {chosen.name} ({chosen.size}, "
+                f"{format_inr(chosen.price_inr)}) is ready to drink—"
+                f"{avail} and rated {chosen.rating}/5 in demo data. "
+                f"{chosen.preparation_method}"
+            )
             return BusinessQueryResponse(
                 answer=(
-                    f"Our {chosen.name} ({chosen.size}, "
-                    f"{format_inr(chosen.price_inr)}) is ready to drink—"
-                    f"{avail} and rated {chosen.rating}/5 in demo data. "
-                    f"{chosen.preparation_method}"
+                    answer + " Do you prefer ready-to-drink cold brew or making "
+                    "cold brew at home?"
+                    if clarify_cold
+                    else answer
                 ),
                 products=(chosen,),
                 active_product_id=chosen.id,
-                suggested_followups=(
-                    "What is its price?",
-                    "Which outlet has it?",
-                ),
+                pending_question="preparation" if clarify_cold else None,
+                suggested_followups=("What is its price?", "Which outlet has it?")
+                + (("Making it at home",) if clarify_cold else ()),
             )
 
         if preparation_preference == "home_brewing":
@@ -648,7 +644,7 @@ class BusinessService:
             and resolved_outlet is None
         ):
             views = self.repository.get_product_outlet_availability(resolved_product.id)
-            in_stock = [v.outlet for v in views if v.stock_quantity > 0]
+            in_stock = [view for view in views if view.stock_quantity > 0]
             if not in_stock:
                 return BusinessQueryResponse(
                     answer=(
@@ -659,21 +655,17 @@ class BusinessService:
                     products=(resolved_product,),
                     active_product_id=resolved_product.id,
                 )
+            stock = ", ".join(
+                f"{view.outlet.name} ({view.stock_quantity} units)" for view in in_stock
+            )
             return BusinessQueryResponse(
-                answer=(
-                    "Which Ahmedabad or Gandhinagar outlet would you prefer—Daily Brew "
-                    "Ahmedabad Central, Daily Brew Ahmedabad Satellite, or Daily Brew "
-                    "Gandhinagar?"
-                ),
+                answer=f"{resolved_product.name} is in stock at these fictional demo "
+                f"outlets: {stock}. Which outlet would you prefer?",
                 products=(resolved_product,),
-                outlets=tuple(in_stock),
+                outlets=tuple(view.outlet for view in in_stock),
                 active_product_id=resolved_product.id,
                 pending_question="outlet",
-                suggested_followups=(
-                    "Daily Brew Ahmedabad Central",
-                    "Daily Brew Ahmedabad Satellite",
-                    "Daily Brew Gandhinagar",
-                ),
+                suggested_followups=tuple(view.outlet.name for view in in_stock),
             )
 
         if resolved_outlet is not None:

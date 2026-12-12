@@ -159,13 +159,7 @@ export async function sendChatWithStream(
   }
 
   if (finalResponse) return finalResponse;
-  return {
-    answer: accumulated,
-    status: "answered",
-    retrieval_status: "DIRECT_LLM",
-    verification_decision: "PASS",
-    correction_attempted: false,
-  };
+  throw new ApiError(502);
 }
 
 export interface Order {
