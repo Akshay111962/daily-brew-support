@@ -29,11 +29,11 @@ Uvicorn serves a single FastAPI ASGI application hosting both the Part B Brew Bu
 | `daily_brew.support.service` | Internal support orchestration for search, tickets, drafts, and flags |
 | `daily_brew.support.import_data` | Validated, single-transaction idempotent CSV-to-SQLite importer |
 | `daily_brew.support.cli` | Command-line and interactive support staff walkthrough tool |
-| `daily_brew.chatbot.routing` | Deterministic 17-intent English/Hinglish classifier and zero-LLM social/clarification responses |
-| `daily_brew.chatbot.catalogue` | Grounded KB product catalogue interface, INR budget extraction, and zero-fabrication pricing filters |
-| `daily_brew.chatbot.context` | Bounded `ChatHistoryTurn` validation and allowlisted follow-up / product-switch resolution |
-| `daily_brew.chatbot.retrieval` | Atomic chunk validation, FTS5/BM25, normalization, RRF, product overviews, and CRAG-inspired gating |
-| `daily_brew.chatbot.verification` | Evidence-contract verification (`PASS`, `REVISE`, `ABSTAIN`) and optional LLM verifier |
+| `daily_brew.chatbot.routing` | Deterministic 21-intent English/Hinglish classifier, conservative coffee typo normalization, and social clarifications |
+| `daily_brew.chatbot.catalogue` | Grounded KB product catalogue, product list/comparison, honesty-first popularity & preference recommendation builders, and INR budget filtering |
+| `daily_brew.chatbot.context` | Bounded `ChatHistoryTurn` validation, allowlisted follow-up resolution, and stateless preference/task state reconstruction |
+| `daily_brew.chatbot.retrieval` | Atomic chunk validation, FTS5/BM25 (with non-medical `KB-003a` guard), normalization, RRF, product overviews, and CRAG-inspired gating |
+| `daily_brew.chatbot.verification` | Evidence-contract & catalogue-policy verification (`PASS`, `REVISE`, `ABSTAIN`) and optional LLM verifier |
 | `daily_brew.chatbot.response_repair` | Deterministic, evidence-bound serving repair for unsupported additions on `KB-009a`/`KB-010a` |
 | `daily_brew.chatbot.baseline` | Intent-routed RAG + catalogue + context + verification orchestration and CLI benchmark runner |
 | `daily_brew.core.config` | Immutable settings (`Settings`, `LLMSettings`, `APISettings`, `SupportSettings`) across env, `.env`, and defaults |

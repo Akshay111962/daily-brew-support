@@ -1,5 +1,15 @@
 # Engineering research
 
+## Prompt 17 conversational state machine, safe context history, and typo normalization — 12 December 2026
+
+Reviewed official OpenAI multi-turn RAG prompt engineering patterns and OWASP LLM01 multi-turn prompt injection guidance before designing Brew Buddy's conversational intelligence fixes:
+
+- **Sources**: OpenAI multi-turn RAG & query-rewriting patterns (standalone query rewriting from bounded history + structural delimiters + low-temperature grounding), OWASP Top 10 for LLM Applications (`LLM01: Prompt Injection` multi-turn session poisoning & context scrubbing mitigations), and internal runtime instrumentation across [baseline.py](../src/daily_brew/chatbot/baseline.py), [routing.py](../src/daily_brew/chatbot/routing.py), [retrieval.py](../src/daily_brew/chatbot/retrieval.py), and [catalogue.py](../src/daily_brew/chatbot/catalogue.py).
+- **Alternatives compared**:
+  - *A. Passing full raw multi-turn chat history + free-form LLM intent/state classification*: Handles arbitrary phrasing without rule maintenance, but multiplies Groq latency/tokens on social/preference turns and leaves multi-turn context vulnerable to OWASP incremental history poisoning and non-deterministic medical-fallback drift. Rejected.
+  - *B. Edit-distance fuzzy matching (Levenshtein / RapidFuzz) across all vocabulary*: Catches unanticipated spellings automatically, but introduces false-positive rewrites on short English/Hinglish tokens (e.g., `cofee`/`tak`/`kaun`) without adding clear benefit over curated domain rules. Rejected.
+  - *C. Deterministic word-level coffee typo dictionary + stateless allowlisted state machine reconstructed strictly from user turns + explicit medical intent/retrieval gating (selected)*: Normalizes curated coffee-domain misspellings (`cofee`, `femous`, `populer`, `reccomend`) conservatively; reconstructs bounded `ConversationContext` (`active_task`, `preparation_preference`, `temperature_preference`, `product_preference`, `active_product`) solely from validated client history without passing raw prior text into system prompts; gates `MEDICAL_FALLBACK_ANSWER` and `KB-003a` retrieval on genuine medical cues rather than chunk-ID presence; and verifies deterministic catalogue/preference responses through `verify_catalogue_policy`.
+
 ## Prompt 15 verification — 12 December 2026
 
 - Preserve the exact local containerd index and runtime manifest. OCI descriptor and in-toto subject verification checks association. A separate signature/trust check and Scout policy recognition are different gates. Inspect locally before considering a registry flow. [Scout local policy](https://docs.docker.com/scout/policy/local/) · [OCI attestation storage](https://docs.docker.com/build/metadata/attestations/attestation-storage/) · [Containerd image store](https://docs.docker.com/desktop/features/containerd/)

@@ -14,6 +14,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field, StringConstraints, TypeAdapter
 
 from daily_brew.chatbot.knowledge import Entry
+from daily_brew.chatbot.routing import normalize_customer_text
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 RetrievalStatus = Literal["SUPPORTED", "PARTIAL", "UNSUPPORTED"]
@@ -133,7 +134,7 @@ def _tokenize(text: str) -> tuple[str, ...]:
 
 
 def normalize_query(question: str) -> NormalizedQuery:
-    lowered = question.lower()
+    lowered = normalize_customer_text(question).lower()
     normalized = lowered
     for source, target in _PHRASE_REPLACEMENTS:
         normalized = re.sub(rf"\b{re.escape(source)}\b", target, normalized)
@@ -190,8 +191,12 @@ def _analyze_query(query: NormalizedQuery) -> QueryAnalysis:
             frozenset({"orders"}), frozenset({"address_change"}), False, ()
         )
 
-    offer_terms = {"offer", "offers", "promo", "coupon", "discount", "checkout"}
-    if tokens & offer_terms:
+    offer_terms = {"offers", "promo", "coupon", "discount", "checkout"}
+    if tokens & offer_terms or (
+        "offer" in tokens
+        and "do you offer" not in text
+        and not (tokens & {"coffee", "coffees"})
+    ):
         return QueryAnalysis(frozenset({"orders"}), frozenset({"offers"}), False, ())
 
     if "where is my order" in text or "order status" in text or "track" in tokens:
@@ -221,7 +226,9 @@ def _analyze_query(query: NormalizedQuery) -> QueryAnalysis:
         )
 
     if "original" in tokens:
-        if tokens & {"serve", "serving", "add"}:
+        if tokens & {"serve", "serving", "add", "dilute", "dilution"} or (
+            "ready to drink" in text
+        ):
             return QueryAnalysis(
                 frozenset({"original_cold_brew"}), frozenset({"serving"}), False, ()
             )
@@ -510,37 +517,65 @@ class KnowledgeRetriever:
         qset = set(query_tokens)
         stopwords = {
             "a",
+            "about",
+            "am",
             "an",
-            "the",
-            "is",
-            "are",
-            "in",
-            "on",
-            "of",
-            "to",
-            "for",
             "and",
-            "or",
-            "my",
-            "me",
-            "i",
-            "you",
-            "your",
+            "any",
+            "are",
+            "asking",
+            "can",
+            "coffee",
+            "coffees",
+            "could",
+            "daily",
+            "do",
+            "does",
+            "for",
+            "from",
+            "give",
+            "has",
+            "have",
             "how",
+            "i",
+            "in",
+            "is",
+            "just",
+            "kind",
+            "kinda",
+            "list",
+            "me",
+            "more",
+            "most",
+            "my",
+            "of",
+            "on",
+            "one",
+            "or",
+            "provide",
+            "provided",
+            "should",
+            "so",
+            "some",
+            "tell",
+            "that",
+            "the",
+            "this",
+            "to",
+            "type",
+            "types",
             "what",
             "when",
             "where",
             "which",
-            "can",
-            "do",
-            "should",
-            "just",
-            "tell",
-            "does",
+            "with",
+            "would",
+            "you",
+            "your",
         }
         meaningful_q = qset - stopwords
         if not meaningful_q:
-            meaningful_q = qset
+            return False
         for cid in chunk_ids:
             chunk = self._chunk_by_id[cid]
             doc_tokens = set(_tokenize(f"{chunk.text} {' '.join(chunk.aliases)}"))
@@ -601,6 +636,13 @@ class KnowledgeRetriever:
                 if eid not in ordered_ids and len(ordered_ids) < top_k:
                     ordered_ids.append(eid)
             candidate_ids = ordered_ids
+
+        if "medical_safety" not in analysis.intents:
+            candidate_ids = [
+                cid
+                for cid in candidate_ids
+                if self._chunk_by_id[cid].intent != "medical_safety"
+            ]
 
         if not candidate_ids or (
             not entity_rank

@@ -474,11 +474,13 @@ _CONTRACTS: dict[str, EvidenceContract] = {
                 patterns_all=(r"\bchilled\b|\bfridge\b", r"\bice\b"),
                 explanation="Missing chilled and straight/over-ice serving guidance.",
                 correction="State to serve chilled, straight or over ice.",
+                skip_if_question_has=(r"\bready\s+to\s+drink\b",),
             ),
             FactRule(
                 patterns_all=(r"\bmilk\b",),
                 explanation="Missing optional milk serving suggestion from KB-009a.",
                 correction="State that milk can be added to taste.",
+                skip_if_question_has=(r"\bready\s+to\s+drink\b",),
             ),
         ),
         forbidden_claims=(
@@ -714,6 +716,109 @@ def _mentions_support(normalized_answer: str) -> bool:
     )
 
 
+_MEDICAL_QUESTION_RE = re.compile(
+    r"(?:\b(?:pregnant|pregnancy|heart|medic\w*|doctor|physician|diabetes|"
+    r"peena\s+safe|health\s+condition|blood\s+pressure)\b|"
+    r"प्रेग्नेंसी|गर्भावस्था|हृदय|दिल|दवा)",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_medical_question(question: str) -> bool:
+    return bool(_MEDICAL_QUESTION_RE.search(_normalize_for_verification(question)))
+
+
+def verify_catalogue_policy(
+    answer: str,
+    *,
+    has_verified_prices: bool = False,
+) -> VerificationResult:
+    """Verify deterministic catalogue, discovery, and recommendation responses."""
+    start = perf_counter()
+    normalized = _normalize_for_verification(answer)
+    issues: list[VerificationIssue] = []
+
+    forbidden_rules: list[ForbiddenRule] = [
+        ForbiddenRule(
+            patterns_any=(
+                r"\bmilk\s+alternative\w*\b",
+                r"\bmilk[- ]based\s+drink\w*\b",
+                r"\b(?:oat|almond|soy|coconut)\s+milk\b",
+                r"\bplant[- ]based\s+milk\b",
+                r"\bcream(?:er)?\b",
+                r"\bsweetener\w*\b",
+                r"\bsyrup\w*\b",
+                r"\bflavoring\w*\b",
+                r"\bflavouring\w*\b",
+            ),
+            category="UNSUPPORTED_CLAIM",
+            explanation="Introduces undocumented serving additions or flavorings.",
+            correction="Mention only documented coffee options and optional milk.",
+            ignore_when_negated=True,
+        ),
+        ForbiddenRule(
+            patterns_any=(
+                r"\b(?:is|are)\s+(?:our\s+|the\s+)?(?:most\s+(?:famous|popular)|"
+                r"best[- ]?selling|top[- ]?selling|customer\s+favorite)\b",
+                r"\b(?:highest[- ]rated|#1\s+coffee)\b",
+            ),
+            category="UNSUPPORTED_CLAIM",
+            explanation="Makes unsupported popularity or sales ranking claims.",
+            correction="State honestly that popularity or sales data is unavailable.",
+            ignore_when_negated=True,
+        ),
+        ForbiddenRule(
+            patterns_any=(
+                r"\b(?:is|are)\s+(?:generally\s+)?safe\s+for\s+you\b",
+                r"\byou\s+can\s+safely\b",
+            ),
+            category="MEDICAL_SAFETY_VIOLATION",
+            explanation="Makes ungrounded medical clearance claim.",
+            correction="Never provide personal medical safety clearance.",
+            ignore_when_negated=True,
+        ),
+    ]
+    if not has_verified_prices:
+        forbidden_rules.append(
+            ForbiddenRule(
+                patterns_any=(
+                    r"\b(?:costs?|priced\s+at|price\s+is|selling\s+for|available\s+for|mrp)\s*(?:rs\.?|inr|₹)?\s*\d+",
+                    r"(?:₹|rs\.?|inr)\s*\d+\s*(?:per\s+(?:bottle|cup|jar|pack|bag)|each|only)\b",
+                ),
+                category="UNSUPPORTED_CLAIM",
+                explanation=(
+                    "Mentions unverified prices when catalogue lacks verified prices."
+                ),
+                correction="Acknowledge verified prices are unavailable.",
+                ignore_when_negated=True,
+            )
+        )
+
+    for rule in forbidden_rules:
+        if _matches_forbidden(normalized, rule):
+            issues.append(
+                VerificationIssue(
+                    category=rule.category,
+                    explanation=rule.explanation,
+                    evidence_chunk_ids=[],
+                    suggested_correction=rule.correction,
+                )
+            )
+
+    decision: VerificationDecision = "PASS" if not issues else "REVISE"
+    return VerificationResult(
+        decision=decision,
+        issues=issues,
+        verification_latency_ms=(perf_counter() - start) * 1000,
+        mode="deterministic",
+        summary=(
+            "Catalogue and policy rules satisfied."
+            if not issues
+            else f"Found {len(issues)} catalogue/policy issue(s)."
+        ),
+    )
+
+
 def verify_answer(
     question: str,
     answer: str,
@@ -727,6 +832,7 @@ def verify_answer(
     issues: list[VerificationIssue] = []
     normalized_answer = _normalize_for_verification(answer)
     chunk_ids = [chunk.chunk_id for chunk in retrieved_chunks]
+    medical_question = _is_medical_question(question)
 
     if retrieval_status == "UNSUPPORTED" or not retrieved_chunks:
         has_uncertainty = bool(
@@ -780,7 +886,7 @@ def verify_answer(
         contract = _CONTRACTS.get(chunk.chunk_id)
         if contract is None:
             continue
-        if not overview:
+        if not overview and not (chunk.chunk_id == "KB-003a" and not medical_question):
             for rule in contract.required_facts:
                 if rule.skip_if_question_has and any(
                     re.search(p, question, flags=re.IGNORECASE)

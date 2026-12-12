@@ -15,7 +15,8 @@ DEFAULT_KB_PATH = Path("kb/entries.json")
 _BUDGET_CUES_RE = re.compile(
     r"(?:\b(?:under|below|within|budget|upto|up\s+to|max(?:imum)?|less\s+than|"
     r"cheap(?:est)?|affordable|rs\.?|inr|rupees?)\b|₹|"
-    r"\b(?:ke\s+(?:andar|neeche|niche)|se\s+kam|tak)\b)",
+    r"\b(?:ke\s+(?:andar|neeche|niche)|se\s+kam)\b|"
+    r"\b\d+(?:\.\d+)?\s*(?:₹|rs\.?|inr|rupees?)?\s*\btak\b)",
     flags=re.IGNORECASE,
 )
 _NEGATIVE_AMOUNT_RE = re.compile(
@@ -233,8 +234,8 @@ def build_budget_response(
         if not catalogue.has_verified_prices:
             return (
                 "Please share a valid positive budget in INR (for example, ₹200). "
-                "Note that our current product information does not include verified "
-                "prices, so please contact our support team for current pricing."
+                "Our current catalogue doesn't include verified prices; please "
+                "contact our support team for current pricing."
             )
         return (
             "Please share a valid positive budget in INR (for example, ₹200) so I can "
@@ -243,11 +244,16 @@ def build_budget_response(
 
     if parsed.status == "ambiguous" or parsed.amount_inr is None:
         if not catalogue.has_verified_prices:
+            if parsed.reason == "missing_price_query":
+                return (
+                    "Our current catalogue doesn't include verified prices. I can "
+                    "still explain the differences between our documented coffee "
+                    "options, or you can contact our support team for current pricing."
+                )
             return (
-                "I'd love to help with coffee options in your budget! However, our "
-                "current product information doesn't include verified prices, so I "
-                "don't want to recommend something inaccurately. Please share your INR "
-                "budget or contact our support team for current pricing."
+                "Our current catalogue doesn't include verified prices. I can still "
+                "explain the differences between our documented coffee options—please "
+                "share your INR budget or contact our support team for current pricing."
             )
         return (
             "Sure! Please share your maximum budget in INR (for example, under ₹200) "
@@ -258,9 +264,10 @@ def build_budget_response(
     if not catalogue.has_verified_prices:
         return (
             f"I'd love to help you find coffee under {budget_label}! However, our "
-            "current product information doesn't include verified prices, so I don't "
-            "want to recommend something inaccurately. Please contact our support team "
-            "for current pricing."
+            "current catalogue doesn't include verified prices, so I don't want to "
+            "recommend a price inaccurately. I can still explain the differences "
+            "between our documented coffee options, or you can contact our support "
+            "team for current pricing."
         )
 
     matches = catalogue.filter_by_budget(parsed.amount_inr, category=category)
@@ -344,3 +351,246 @@ def build_recommendation_response(
             "support for current pricing."
         )
     return "\n".join(lines)
+
+
+def build_product_list_response(
+    catalogue: ProductCatalogue,
+    *,
+    hinglish: bool = False,
+) -> str:
+    """Return a concise overview of Daily Brew's 3 documented coffee categories."""
+    _ = catalogue
+    if hinglish:
+        return (
+            "Daily Brew ke paas teen documented coffee options hain:\n\n"
+            "1. Original bottled cold brew — Ready to drink hai; chilled serve "
+            "karein (seedha ya ice ke saath, milk ya dilution optional) aur ismein "
+            "lagbhag 150 mg caffeine per 200 ml bottle hoti hai.\n"
+            "2. Instant coffee — Granules ko hot water mein dissolve karke stir "
+            "karein (filter ki zaroorat nahi), aur ek cup mein lagbhag 60 mg "
+            "caffeine hoti hai.\n"
+            "3. Whole coffee beans — Brewing se pehle fresh grind karein (French "
+            "press ke liye coarse grind, drip brewing ke liye medium grind).\n\n"
+            "Kya aap inmein se kisi ek ke baare mein jaanna chahte hain, ya main "
+            "aapki preference ke hisaab se choose karne mein madad karun?"
+        )
+    return (
+        "Here are Daily Brew's three documented coffee options:\n\n"
+        "- Original bottled cold brew: Ready to drink. Serve chilled, straight or "
+        "over ice, with optional milk or dilution (about 150 mg caffeine per 200 ml "
+        "bottle).\n"
+        "- Instant coffee: Dissolve the granules in hot water and stir (no filter "
+        "needed; about 60 mg caffeine per cup).\n"
+        "- Whole coffee beans: Grind fresh before brewing (coarse grind for a French "
+        "press and medium grind for a drip brewer).\n\n"
+        "Verified prices, package sizes, and flavor variants aren't documented here. "
+        "Would you like more details on one of these, or help choosing based on how "
+        "you prefer your coffee?"
+    )
+
+
+def build_product_comparison_response(
+    catalogue: ProductCatalogue,
+    *,
+    hinglish: bool = False,
+) -> str:
+    """Compare Daily Brew's documented coffee options along verified dimensions."""
+    _ = catalogue
+    if hinglish:
+        return (
+            "Daily Brew ke teen documented options ka comparison:\n\n"
+            "- Original bottled cold brew: Ready to drink, chilled (seedha ya ice ke "
+            "saath, milk/dilution optional), coffee aur water se bana, lagbhag 150 mg "
+            "caffeine per 200 ml bottle, 2–6°C fridge mein rakhein aur kholne ke 7 "
+            "din ke andar finish karein.\n"
+            "- Instant coffee: Hot water mein dissolve karke stir karein (no filter "
+            "needed), lagbhag 60 mg caffeine per cup, aur jar ko tightly closed "
+            "rakhein with a dry spoon.\n"
+            "- Whole coffee beans: Brewing se pehle fresh grind karein (French press "
+            "coarse, drip medium), airtight container mein sunlight se door rakhein "
+            "aur opening ke 4 weeks mein use karein (beans ka caffeine per serving "
+            "documented nahi hai).\n\n"
+            "Agar aap batayein ki aapko quick prep, ready-to-drink, ya home brewing "
+            "pasand hai, toh main aapko best match suggest kar sakta hoon."
+        )
+    return (
+        "Here is an objective comparison of Daily Brew's documented coffee options:\n\n"
+        "- Original bottled cold brew: Ready to drink, served chilled straight or "
+        "over ice (optional milk or dilution); coffee and water; about 150 mg "
+        "caffeine per 200 ml bottle; keep refrigerated at 2–6°C and finish within "
+        "7 days of opening.\n"
+        "- Instant coffee: Dissolve granules in hot water and stir (no filter "
+        "needed); about 60 mg caffeine per cup; keep the jar tightly closed using a "
+        "dry spoon.\n"
+        "- Whole coffee beans: Grind fresh before brewing (coarse for French press, "
+        "medium for drip); store in an airtight container away from sunlight and use "
+        "within 4 weeks of opening (caffeine per serving is not documented here).\n\n"
+        "Do you prefer quick preparation, ready-to-drink coffee, or brewing at home?"
+    )
+
+
+def build_popularity_response(
+    catalogue: ProductCatalogue,
+    *,
+    preparation_preference: str = "unknown",
+    temperature_preference: str = "unknown",
+    product_preference: str = "unknown",
+    hinglish: bool = False,
+) -> str:
+    """Respond honestly when popularity/sales data is unavailable and guide choice."""
+    _ = catalogue
+    if (
+        preparation_preference != "unknown"
+        or temperature_preference != "unknown"
+        or product_preference != "unknown"
+    ):
+        rec = build_guided_recommendation_response(
+            catalogue,
+            preparation_preference=preparation_preference,
+            temperature_preference=temperature_preference,
+            product_preference=product_preference,
+            hinglish=hinglish,
+        )
+        prefix = (
+            "We don't currently track verified popularity or sales data, so I can't "
+            "name a most famous option. Based on the preference you shared:\n\n"
+        )
+        return prefix + rec
+
+    if hinglish:
+        return (
+            "Humare paas verified popularity ya sales data abhi available nahi hai, "
+            "isliye main sabse famous option nahi bata sakta. Lekin main aapki "
+            "preference ke hisaab se choose karne mein madad kar sakta hoon!\n\n"
+            "Aapke liye kya sabse zaroori hai?\n"
+            "- Quick preparation\n"
+            "- Ready-to-drink coffee\n"
+            "- Brewing coffee at home"
+        )
+    return (
+        "We don't currently track verified popularity information, so I can't name "
+        "a most famous coffee, but I can help you choose based on how you prefer "
+        "your coffee.\n\n"
+        "What matters most to you?\n"
+        "- Quick preparation\n"
+        "- Ready-to-drink coffee\n"
+        "- Brewing coffee at home"
+    )
+
+
+def build_guided_recommendation_response(
+    catalogue: ProductCatalogue,
+    *,
+    preparation_preference: str = "unknown",
+    temperature_preference: str = "unknown",
+    product_preference: str = "unknown",
+    is_switch: bool = False,
+    hinglish: bool = False,
+) -> str:
+    """Interactive one-question-at-a-time recommendation strictly grounded in KB."""
+    _ = catalogue
+    if product_preference == "coffee_beans":
+        intro = "Got it—let's focus on Whole coffee beans. " if is_switch else ""
+        return (
+            f"{intro}Whole coffee beans are our documented option for brewing fresh "
+            "at home: grind them just before brewing (coarse grind for a French press, "
+            "medium grind for a drip brewer). Store them in an airtight container "
+            "away from sunlight and use within 4 weeks of opening."
+        )
+
+    if preparation_preference == "home_brewing" and temperature_preference == "cold":
+        return (
+            "For cold coffee brewed at home, Daily Brew documents making cold brew by "
+            "mixing 1 part coarse-ground coffee with 8 parts cold water, steeping in "
+            "the fridge for 12–16 hours, then straining. With whole coffee beans, use "
+            "a coarse grind for French press or medium for drip, and store beans "
+            "airtight away from sunlight for up to 4 weeks."
+        )
+
+    if preparation_preference == "home_brewing" and temperature_preference == "unknown":
+        return (
+            "For brewing at home, Whole coffee beans let you grind fresh before "
+            "brewing (coarse for French press, medium for drip), stored in an "
+            "airtight container away from sunlight for up to 4 weeks. For homemade "
+            "cold brew, mix 1 part coarse-ground coffee with 8 parts cold water, "
+            "steep in the fridge for 12–16 hours, and strain.\n\n"
+            "Would you prefer hot brewing or homemade cold brew?"
+        )
+
+    if (
+        temperature_preference == "cold"
+        or preparation_preference == "ready_to_drink"
+        or product_preference == "cold_brew"
+    ):
+        intro = "Got it—switching to Original bottled cold brew. " if is_switch else ""
+        return (
+            f"{intro}Original bottled cold brew would be the documented match for "
+            "you. It's ready to drink (coffee and water): serve chilled, straight "
+            "or over ice, with milk or dilution optional, and has about 150 mg "
+            "caffeine per 200 ml bottle. Keep it refrigerated at 2–6°C and finish "
+            "within 7 days of opening."
+        )
+
+    if temperature_preference == "hot" or product_preference == "instant_coffee":
+        intro = "Got it—switching to Instant coffee. " if is_switch else ""
+        return (
+            f"{intro}Instant coffee would be the documented option that matches your "
+            "preference. You can prepare it easily by dissolving the granules in hot "
+            "water and stirring, without a filter (about 60 mg caffeine per cup). "
+            "Keep the jar tightly closed and use a dry spoon."
+        )
+
+    if preparation_preference == "quick":
+        if hinglish:
+            return (
+                "Great! Agar aap quick preparation chahte hain, toh Instant coffee "
+                "aasaan hai: bas granules ko hot water mein dissolve karke stir "
+                "karein (filter ki zaroorat nahi). Aur agar aapko pehle se ready "
+                "option chahiye, toh Original bottled cold brew ready to drink hai.\n\n"
+                "Kya aap hot coffee prefer karenge ya ready-to-drink cold coffee?"
+            )
+        return (
+            "Great! If you prefer quick preparation, instant coffee is easy: just "
+            "dissolve the granules in hot water and stir (no filter needed). If you "
+            "prefer something already prepared, Original bottled cold brew is ready "
+            "to drink.\n\n"
+            "Would you prefer hot coffee or ready-to-drink cold coffee?"
+        )
+
+    if temperature_preference == "either":
+        return (
+            "Since you're open to hot or cold, here are the two ready/quick "
+            "documented options:\n"
+            "- Instant coffee: dissolve granules in hot water (no filter needed; "
+            "about 60 mg caffeine per cup).\n"
+            "- Original bottled cold brew: ready to drink chilled, straight or over "
+            "ice (optional milk or dilution; about 150 mg caffeine per 200 ml "
+            "bottle).\n"
+            "Or, if you enjoy brewing fresh, Whole coffee beans work for French "
+            "press (coarse) or drip (medium).\n\n"
+            "Would you rather have quick preparation or something ready to drink?"
+        )
+
+    if hinglish:
+        return (
+            "Main aapki preference ke hisaab se choose karne mein madad kar sakta "
+            "hoon! Daily Brew ke documented options alag-alag needs ke liye hain:\n"
+            "- Quick hot coffee: Instant coffee (hot water mein dissolve karein, "
+            "no filter needed)\n"
+            "- Ready-to-drink chilled: Original bottled cold brew (straight ya ice "
+            "ke saath)\n"
+            "- Home brewing: Whole coffee beans (French press ke liye coarse, drip "
+            "ke liye medium grind)\n\n"
+            "Aapko quick preparation, ready-to-drink coffee, ya home brewing "
+            "mein se kya zyada pasand hai?"
+        )
+    return (
+        "I can help you choose based on what matters most to you:\n"
+        "- Quick preparation: Instant coffee (dissolve granules in hot water, no "
+        "filter needed)\n"
+        "- Ready-to-drink coffee: Original bottled cold brew (serve chilled, "
+        "straight or over ice)\n"
+        "- Brewing coffee at home: Whole coffee beans (coarse grind for French "
+        "press, medium for drip)\n\n"
+        "Which of those sounds closest to what you're looking for?"
+    )

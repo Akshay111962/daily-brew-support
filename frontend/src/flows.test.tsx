@@ -180,3 +180,60 @@ test("staff requires a session, searches orders, edits and saves a draft, then s
   expect(screen.queryByText("T-1")).toBeNull();
   expect(localStorage.length + sessionStorage.length).toBe(0);
 });
+
+test("chat preserves preference turns, clears history completely, and retries without duplicating turns", async () => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 200 }))
+    .mockResolvedValueOnce(
+      Response.json({
+        answer: "Would you prefer hot coffee or ready-to-drink cold coffee?",
+        status: "answered",
+      }),
+    )
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(
+      Response.json({
+        answer: "Instant coffee matches your hot coffee preference.",
+        status: "answered",
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        answer: "Hey! Welcome to Daily Brew.",
+        status: "answered",
+      }),
+    );
+  vi.stubGlobal("fetch", fetchMock);
+  const user = userEvent.setup();
+  render(<Website />);
+  await user.click(screen.getByRole("button", { name: "Open Brew Buddy" }));
+  const input = screen.getByRole("textbox", { name: "Your question" });
+
+  await user.type(input, "I want something easy.{Enter}");
+  await screen.findByText(
+    "Would you prefer hot coffee or ready-to-drink cold coffee?",
+  );
+
+  await user.type(input, "Hot coffee.{Enter}");
+  await user.click(await screen.findByRole("button", { name: "Retry" }));
+  await screen.findByText("Instant coffee matches your hot coffee preference.");
+  expect(screen.getAllByText("Hot coffee.")).toHaveLength(1);
+  expect(JSON.parse(fetchMock.mock.calls[3][1].body)).toEqual({
+    question: "Hot coffee.",
+    history: [
+      { role: "user", content: "I want something easy." },
+      {
+        role: "assistant",
+        content: "Would you prefer hot coffee or ready-to-drink cold coffee?",
+      },
+    ],
+  });
+
+  await user.click(screen.getByRole("button", { name: "Clear conversation" }));
+  await user.type(input, "hi{Enter}");
+  await screen.findByText("Hey! Welcome to Daily Brew.");
+  expect(JSON.parse(fetchMock.mock.calls[4][1].body)).toEqual({
+    question: "hi",
+  });
+});

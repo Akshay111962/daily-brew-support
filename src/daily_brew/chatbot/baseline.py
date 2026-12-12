@@ -7,6 +7,10 @@ from daily_brew.chatbot.catalogue import (
     ProductCatalogue,
     ProductCategory,
     build_budget_response,
+    build_guided_recommendation_response,
+    build_popularity_response,
+    build_product_comparison_response,
+    build_product_list_response,
     build_recommendation_response,
 )
 from daily_brew.chatbot.context import (
@@ -39,6 +43,7 @@ from daily_brew.chatbot.verification import (
     combine_verifications,
     parse_llm_verifier_response,
     verify_answer,
+    verify_catalogue_policy,
 )
 
 INSTRUCTIONS = """You are Brew Buddy, Daily Brew's friendly support assistant.
@@ -54,8 +59,8 @@ Grounding:
   caffeine), report all retrieved products and serving sizes directly.
 - For serving or product choices, state only documented options; never add unstated
   serving suggestions, milk alternatives, cream, sweeteners, or flavorings.
-- State clearly when any requested information is not documented, and offer to
-  connect the customer to the support team.
+- State clearly when any requested information is not documented, and invite the
+  customer to contact our support team for confirmation.
 
 Medical safety:
 - For pregnancy, heart conditions, or medications, state that Daily Brew products
@@ -72,16 +77,16 @@ Style:
 - Answer English or Hinglish questions directly, concisely, and warmly."""
 
 ABSTENTION_ANSWER = (
-    "I'm not sure about that because that information is not in our knowledge base. "
-    "I can connect you to our support team for help."
+    "I don't have that information documented yet. "
+    "You can contact our support team for confirmation."
 )
 MEDICAL_FALLBACK_ANSWER = (
     "Daily Brew products are food, not medicine. Please consult your doctor for "
     "medical guidance, as I cannot give medical advice."
 )
 SAFE_FALLBACK_ANSWER = (
-    "I'm not sure I can answer that completely from our documented guidance alone. "
-    "I can connect you to our support team for help."
+    "I don't have enough documented guidance to answer that completely. "
+    "You can contact our support team for confirmation."
 )
 
 
@@ -130,6 +135,9 @@ class Result:
     intent: str | None = None
     resolved_question: str | None = None
     active_product: str | None = None
+    preparation_preference: str | None = None
+    temperature_preference: str | None = None
+    product_preference: str | None = None
 
 
 def _build_system_prompt(evidence_text: str, missing_details: tuple[str, ...]) -> str:
@@ -186,14 +194,14 @@ def _sum_optional(values: list[int | None]) -> int | None:
 
 def _safe_fallback_for(
     retrieval_status: str,
-    chunk_ids: list[str],
     issues: list[VerificationIssue],
+    *,
+    intent: str | None = None,
 ) -> str:
     if retrieval_status == "UNSUPPORTED":
         return ABSTENTION_ANSWER
-    if "KB-003a" in chunk_ids or any(
-        i.category == "MEDICAL_SAFETY_VIOLATION" for i in issues
-    ):
+    has_medical_issue = any(i.category == "MEDICAL_SAFETY_VIOLATION" for i in issues)
+    if intent == "MEDICAL_SAFETY" or (intent is None and has_medical_issue):
         return MEDICAL_FALLBACK_ANSWER
     return SAFE_FALLBACK_ANSWER
 
@@ -268,20 +276,39 @@ def _direct_response_result(
     *,
     question: str,
     model: str,
-    latency_ms: float,
+    route_start: float,
     answer: str,
     retrieval_status: str,
     verification_mode: VerificationMode,
     intent: str,
     resolved_question: str,
     active_product: str | None,
+    preparation_preference: str | None = None,
+    temperature_preference: str | None = None,
+    product_preference: str | None = None,
+    verify_catalogue: bool = False,
+    has_verified_prices: bool = False,
 ) -> Result:
+    det_ms = 0.0
+    ver_decision = "PASS"
+    ver_issues: list[str] = []
+    fallback_used = False
+    final_answer = answer
+    if verify_catalogue and verification_mode != "off":
+        ver = verify_catalogue_policy(answer, has_verified_prices=has_verified_prices)
+        det_ms = ver.verification_latency_ms
+        ver_decision = ver.decision
+        ver_issues = [f"{i.category}: {i.explanation}" for i in ver.issues]
+        if ver.decision != "PASS":
+            final_answer = SAFE_FALLBACK_ANSWER
+            ver_decision = "ABSTAIN"
+            fallback_used = True
     return Result(
         question,
         model,
-        latency_ms,
+        (perf_counter() - route_start) * 1000,
         "ok",
-        answer=answer,
+        answer=final_answer,
         retrieval_status=retrieval_status,
         retrieved_chunk_ids=[],
         retrieval_latency_ms=0.0,
@@ -291,13 +318,18 @@ def _direct_response_result(
         verification_mode=verification_mode,
         initial_answer=answer,
         initial_latency_ms=0.0,
-        deterministic_verification_ms=0.0,
+        deterministic_verification_ms=det_ms,
         llm_verification_ms=0.0,
-        initial_verification_decision="PASS",
-        final_verification_decision="PASS",
+        initial_verification_decision=ver_decision if not fallback_used else "REVISE",
+        initial_verification_issues=ver_issues,
+        final_verification_decision=ver_decision,
+        fallback_used=fallback_used,
         intent=intent,
         resolved_question=resolved_question,
         active_product=active_product,
+        preparation_preference=preparation_preference,
+        temperature_preference=temperature_preference,
+        product_preference=product_preference,
     )
 
 
@@ -322,26 +354,53 @@ async def ask(
     effective_question = resolution.resolved_question
     is_overview = route.intent == "PRODUCT_DISCOVERY"
 
-    social_answer = deterministic_social_response(route)
-    if social_answer is not None:
+    def _direct(
+        ans: str,
+        *,
+        r_status: str = "DIRECT",
+        verify_cat: bool = False,
+        verified_prices: bool = False,
+    ) -> Result:
         return _direct_response_result(
             question=question,
             model=model,
-            latency_ms=(perf_counter() - route_start) * 1000,
-            answer=social_answer,
-            retrieval_status="DIRECT",
+            route_start=route_start,
+            answer=ans,
+            retrieval_status=r_status,
             verification_mode=verification_mode,
             intent=route.intent,
             resolved_question=effective_question,
             active_product=resolution.active_product,
+            preparation_preference=resolution.preparation_preference,
+            temperature_preference=resolution.temperature_preference,
+            product_preference=resolution.product_preference,
+            verify_catalogue=verify_cat,
+            has_verified_prices=verified_prices,
         )
 
-    if route.needs_clarification:
+    social_answer = deterministic_social_response(route)
+    if social_answer is not None:
+        if route.intent == "GENERAL_COFFEE" and resolution.offered_categories:
+            social_answer = (
+                "Yes, I'm here to help with Daily Brew coffee! Would you like "
+                "details on Original bottled cold brew, instant coffee, or whole "
+                "coffee beans—or help choosing one based on how you like your coffee?"
+            )
+        return _direct(social_answer)
+
+    if route.needs_clarification or (
+        route.intent == "PRODUCT_DISCOVERY" and route.product_hint is None
+    ):
         if route.intent == "CAFFEINE":
             clarify = (
                 "Could you let me know which Daily Brew coffee you mean—our 200 ml "
                 "cold brew bottle or a cup of instant coffee? If you'd like to "
                 "compare both, just ask!"
+            )
+        elif route.intent == "PRODUCT_DISCOVERY":
+            clarify = (
+                "Are you asking about Original bottled cold brew, instant coffee, "
+                "or whole coffee beans?"
             )
         else:
             clarify = (
@@ -349,16 +408,46 @@ async def ask(
                 "homemade cold brew, Original bottled cold brew, instant coffee, or "
                 "whole coffee beans?"
             )
-        return _direct_response_result(
-            question=question,
-            model=model,
-            latency_ms=(perf_counter() - route_start) * 1000,
-            answer=clarify,
-            retrieval_status="DIRECT",
-            verification_mode=verification_mode,
-            intent=route.intent,
-            resolved_question=effective_question,
-            active_product=resolution.active_product,
+        return _direct(clarify)
+
+    if route.intent == "PRODUCT_LIST":
+        active_catalogue = catalogue or ProductCatalogue.from_kb(kb)
+        list_answer = build_product_list_response(
+            active_catalogue, hinglish=route.is_hinglish
+        )
+        return _direct(
+            list_answer,
+            r_status="CATALOGUE",
+            verify_cat=True,
+            verified_prices=active_catalogue.has_verified_prices,
+        )
+
+    if route.intent == "PRODUCT_COMPARISON":
+        active_catalogue = catalogue or ProductCatalogue.from_kb(kb)
+        comp_answer = build_product_comparison_response(
+            active_catalogue, hinglish=route.is_hinglish
+        )
+        return _direct(
+            comp_answer,
+            r_status="CATALOGUE",
+            verify_cat=True,
+            verified_prices=active_catalogue.has_verified_prices,
+        )
+
+    if route.intent == "POPULARITY_QUERY":
+        active_catalogue = catalogue or ProductCatalogue.from_kb(kb)
+        pop_answer = build_popularity_response(
+            active_catalogue,
+            preparation_preference=resolution.preparation_preference,
+            temperature_preference=resolution.temperature_preference,
+            product_preference=resolution.product_preference,
+            hinglish=route.is_hinglish,
+        )
+        return _direct(
+            pop_answer,
+            r_status="CATALOGUE",
+            verify_cat=True,
+            verified_prices=active_catalogue.has_verified_prices,
         )
 
     if route.intent == "BUDGET_QUERY":
@@ -368,34 +457,37 @@ async def ask(
             route.budget,
             category=_to_catalog_category(route.product_hint),
         )
-        return _direct_response_result(
-            question=question,
-            model=model,
-            latency_ms=(perf_counter() - route_start) * 1000,
-            answer=budget_answer,
-            retrieval_status="CATALOGUE",
-            verification_mode=verification_mode,
-            intent=route.intent,
-            resolved_question=effective_question,
-            active_product=resolution.active_product,
+        return _direct(
+            budget_answer,
+            r_status="CATALOGUE",
+            verify_cat=True,
+            verified_prices=active_catalogue.has_verified_prices,
         )
 
-    if route.intent == "PRODUCT_RECOMMENDATION":
+    if route.intent in {"PRODUCT_RECOMMENDATION", "PREFERENCE_DISCOVERY"}:
         active_catalogue = catalogue or ProductCatalogue.from_kb(kb)
-        rec_answer = build_recommendation_response(
-            active_catalogue,
-            category=_to_catalog_category(route.product_hint),
-        )
-        return _direct_response_result(
-            question=question,
-            model=model,
-            latency_ms=(perf_counter() - route_start) * 1000,
-            answer=rec_answer,
-            retrieval_status="CATALOGUE",
-            verification_mode=verification_mode,
-            intent=route.intent,
-            resolved_question=effective_question,
-            active_product=resolution.active_product,
+        if (
+            active_catalogue.has_verified_prices
+            and route.intent == "PRODUCT_RECOMMENDATION"
+        ):
+            rec_answer = build_recommendation_response(
+                active_catalogue,
+                category=_to_catalog_category(route.product_hint),
+            )
+        else:
+            rec_answer = build_guided_recommendation_response(
+                active_catalogue,
+                preparation_preference=resolution.preparation_preference,
+                temperature_preference=resolution.temperature_preference,
+                product_preference=resolution.product_preference,
+                is_switch=route.product_switch,
+                hinglish=route.is_hinglish,
+            )
+        return _direct(
+            rec_answer,
+            r_status="CATALOGUE",
+            verify_cat=True,
+            verified_prices=active_catalogue.has_verified_prices,
         )
 
     active_retriever = retriever or get_retriever(kb)
@@ -590,7 +682,9 @@ async def ask(
     v_usage2: Usage | None = None
 
     if ver1.decision == "ABSTAIN":
-        final_answer = _safe_fallback_for(retrieval.status, chunk_ids, ver1.issues)
+        final_answer = _safe_fallback_for(
+            retrieval.status, ver1.issues, intent=route.intent
+        )
         fallback_used = True
     elif ver1.decision == "REVISE":
         repaired = repair_serving_response(
@@ -640,7 +734,7 @@ async def ask(
                 if exc.usage is not None:
                     corr_usage = exc.usage
                 final_answer = _safe_fallback_for(
-                    retrieval.status, chunk_ids, ver1.issues
+                    retrieval.status, ver1.issues, intent=route.intent
                 )
                 final_decision = "ABSTAIN"
                 fallback_used = True
@@ -667,8 +761,8 @@ async def ask(
                 else:
                     final_answer = _safe_fallback_for(
                         retrieval.status,
-                        chunk_ids,
                         ver2.issues if v_err2 is None else ver1.issues,
+                        intent=route.intent,
                     )
                     final_decision = "ABSTAIN"
                     fallback_used = True
@@ -767,4 +861,7 @@ async def ask(
         intent=route.intent,
         resolved_question=effective_question,
         active_product=resolution.active_product,
+        preparation_preference=resolution.preparation_preference,
+        temperature_preference=resolution.temperature_preference,
+        product_preference=resolution.product_preference,
     )
