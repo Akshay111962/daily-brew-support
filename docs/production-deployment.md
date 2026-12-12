@@ -25,6 +25,12 @@ Staff enter the credential at `/staff`. HTTPS uses a host-only `__Host-` cookie 
 
 ## Build and start
 
+### Verified local rehearsal
+
+The final rehearsal used the existing prompt14 candidate digest with separate named SQLite and Redis volumes on a private Docker network. For local TLS, Uvicorn listened on 8447 with read-only test certificates and Docker published only `127.0.0.1:8447`. Redis remained internal and authenticated. The probe used HTTPS with the rehearsal CA. For production proxy termination, keep the app private and use the probe appropriate to its listener.
+
+Set Uvicorn `--timeout-graceful-shutdown 5` in the deployment command and give Docker at least fifteen seconds to stop the service, for example `docker stop --time 15 <app-container>`. The rehearsal reproduced a stuck TLS connection under an eight-second stop, then verified application cleanup with the bounded drain. Pass the timeout in the runtime command for the unchanged candidate. [Measured release rehearsal](final-release-assessment.md)
+
 ### Prompt 14 candidate and attestations
 
 Build the pinned Trixie candidate locally and record its exact image digest. BuildKit mounts uv for the locked install and the runtime filesystem excludes pip. The Debian update step uses current signed repository indexes, so a later build can resolve newer system packages.

@@ -1,8 +1,23 @@
 # Daily Brew
 
-[SQLite backup and recovery](docs/database-backup-recovery.md) · [Prompt 13 release gates](docs/prompt13-deployment-verification.md)
+Daily Brew is a **Python 3.13, FastAPI, React, TypeScript and Vite** take-home project. Part B is Brew Buddy, a coffee support chatbot with retrieval, answer verification and safe abstention. Part C is a staff dashboard for order lookup, ticket review, flags and unsent reply drafts. SQLite stores support records. Redis shares sessions and quotas in production.
 
-[Production deployment and rollback](docs/production-deployment.md) · [Prompt 12 validation](docs/prompt12-production-readiness.md)
+[Reviewer walkthrough](docs/demo-walkthrough.md) · [Assignment checklist](docs/assignment-requirements-checklist.md) · [Final release assessment](docs/final-release-assessment.md) · [Docker setup](docs/production-deployment.md) · [Backup and recovery](docs/database-backup-recovery.md)
+
+![Daily Brew storefront served by the verified local container](docs/screenshots/storefront.jpg)
+
+```mermaid
+flowchart LR
+  Browser["Storefront and staff UI"] --> API["FastAPI and browser security"]
+  API --> RAG["Brew Buddy retrieval and verification"]
+  RAG --> KB["Coffee knowledge base"]
+  RAG --> Groq["Groq provider"]
+  API --> Support["Internal support"]
+  Support --> SQLite["SQLite WAL"]
+  API --> Redis["Redis sessions and quotas"]
+```
+
+The original 15-question live baseline passed **9/15**. A later grounded run passed **15/15** core questions and **24/25** with the holdout included, with a **$0.00282990** uncached list-price estimate for that 25-question run. Coverage and latency are documented alongside each benchmark. The separate 100,000-order search benchmark reports P95s by key type below. [Baseline](docs/baseline-evaluation.md) · [Grounded comparison](docs/prompt9-serving-completeness.md)
 
 ## Customer site and staff desk
 
@@ -13,8 +28,6 @@ Brew Buddy requires the existing Groq configuration. Staff sign-in exchanges the
 For built local preview run `npm run build` in `frontend/` before starting FastAPI, and use `http://127.0.0.1:8000` as the configured web origin. Leave the origin empty to disable browser API access. Local development can use in-memory sessions and quotas. Production requires the shared Redis configuration and an exact HTTPS origin.
 
 Frontend checks from `frontend/` are `npm run test`, `npm run lint`, `npm run format`, and `npm run build`. Install Chromium with `npx playwright install chromium` and run `npm run test:e2e` for the mock-backed browser suite. Backend checks use `python -m pytest -W error`, `ruff check .` and `ruff format --check .`. Set `DAILY_BREW_TEST_REDIS_URL` to an isolated Redis instance to include the multi-client integration test.
-
-Daily Brew is a Python 3.13 / FastAPI project with two domain workflows: Part B (**Brew Buddy** customer-support RAG chatbot via CLI and `POST /api/v1/chat`) and Part C (**Internal Order Tracking & Ticket Management** for support staff via CLI and protected `/api/v1/internal/*` endpoints). The FastAPI `/health` endpoint checks process liveness independently of LLM credentials. Persistence and frontend UI wait for dedicated follow-up phases.
 
 ## Run locally on Windows
 
@@ -50,13 +63,10 @@ All generated data beyond the 4 sample orders (`DB10231`–`DB10234`) and 2 samp
 
 ```powershell
 $env:PYTHONPATH = "src"
-# 1. Generate 1,000 orders + 120 tickets (use --force to regenerate existing CSVs)
-.\.venv\Scripts\python scripts/generate_support_data.py --force
-
-# 2. Initialize SQLite WAL schema and idempotently import CSVs
+# 1. Initialize SQLite WAL schema and import the committed synthetic CSVs
 .\.venv\Scripts\python -m daily_brew.support.import_data
 
-# 3. Run the internal support CLI (or omit subcommand for interactive menu)
+# 2. Run the internal support CLI (or omit subcommand for interactive menu)
 .\.venv\Scripts\python -m daily_brew.support.cli search --query 9876500011
 .\.venv\Scripts\python -m daily_brew.support.cli tickets --limit 10
 .\.venv\Scripts\python -m daily_brew.support.cli draft --ticket-id T501 --text "Checked your packed order."
