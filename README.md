@@ -58,6 +58,8 @@ Pop-Location
 
 Open the [storefront](http://127.0.0.1:8016/) and try Brew Buddy (products, prices under ₹200, outlets, offers, general trivia, or brewing/storage). Open the [staff desk](http://127.0.0.1:8016/staff), sign in, and search for `DB10231`. The support fixture has 1,000 synthetic orders and 120 synthetic tickets, and `data/business.sqlite3` seeds 5 synthetic demo coffee SKUs, 3 fictional Ahmedabad/Gandhinagar outlets, and sample offers clearly marked as demo data. `.env` and SQLite databases are ignored by Git. [API docs](http://127.0.0.1:8016/docs) · [Health](http://127.0.0.1:8016/health) · [Readiness](http://127.0.0.1:8016/ready)
 
+Choose **Staff sign-in** in the storefront navigation to open the protected staff desk. On mobile, open the navigation menu first.
+
 For frontend development, set the origin to `http://127.0.0.1:5173` and run `npm run dev` from `frontend/` while FastAPI is listening on 8000. The Vite dev proxy forwards API requests. [Docker setup and runtime configuration](docs/production-deployment.md)
 
 ## Benchmarks

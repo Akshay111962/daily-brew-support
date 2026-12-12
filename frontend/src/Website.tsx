@@ -17,6 +17,7 @@ const links = [
   ["Coffee", "#coffee"],
   ["Brew guide", "#guide"],
   ["FAQs", "#faq"],
+  ["Staff sign-in", "/staff"],
 ];
 const products = [
   {
