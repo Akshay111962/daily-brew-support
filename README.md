@@ -2,10 +2,10 @@
 
 Daily Brew is a take-home project built with Python 3.13, FastAPI, React, TypeScript and Vite.
 
-- **Part B · Brew Buddy** answers coffee and delivery questions using deterministic 21-intent conversational routing (`daily_brew.chatbot.routing`), a stateless bounded preference/follow-up state machine (`daily_brew.chatbot.context`), hybrid sparse retrieval (`daily_brew.chatbot.retrieval`), grounded KB product/budget handlers (`daily_brew.chatbot.catalogue`), and answer verification (`daily_brew.chatbot.verification`). It offers support when the available evidence cannot answer a question.
+- **Part B · Brew Buddy** combines four query execution routes — deterministic social/navigation handlers (`DETERMINISTIC`), Direct LLM general knowledge (`DIRECT_LLM`), a synthetic demo business SQLite database (`daily_brew.business`, covering 5 products, 3 Ahmedabad/Gandhinagar outlets, inventory levels, and active/expired promotional offers via `DATABASE`), and hybrid sparse RAG + verification + deterministic response repair (`RAG`/`SAFE_HANDLER`) — backed by server-side Redis session memory (`daily_brew.chatbot.memory` with 30-minute idle + 24-hour absolute TTL) and SSE response streaming. It offers support when the available evidence cannot answer a business or policy question.
 - **Part C · Staff desk** searches synthetic orders by phone, order ID or AWB, shows customer order history and open tickets, flags shipping delays and repeat contacts, and saves suggested replies as editable, unsent drafts.
 
-[Five-minute demo script](docs/final-demo-script.md) · [Assignment checklist](docs/assignment-requirements-checklist.md) · [Prompt 16 intelligent chatbot](docs/prompt16-intelligent-chatbot.md) · [Prompt 17 conversational intelligence](docs/prompt17-conversational-intelligence.md) · [AI notes](AI_NOTES.md) · [AI session logs](ai-logs/README.md) · [Release assessment](docs/final-release-assessment.md)
+[Five-minute demo script](docs/final-demo-script.md) · [Assignment checklist](docs/assignment-requirements-checklist.md) · [Prompt 16 intelligent chatbot](docs/prompt16-intelligent-chatbot.md) · [Prompt 17 conversational intelligence](docs/prompt17-conversational-intelligence.md) · [Prompt 18 hybrid AI & memory](docs/prompt18-hybrid-ai-memory.md) · [AI notes](AI_NOTES.md) · [AI session logs](ai-logs/README.md) · [Release assessment](docs/final-release-assessment.md)
 
 ![Daily Brew storefront served by the verified local container](docs/screenshots/storefront.jpg)
 
@@ -37,6 +37,7 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 uv sync --locked --python 3.13 --no-python-downloads
 $env:PYTHONPATH = "src"
 .\.venv\Scripts\python -m daily_brew.support.import_data
+.\.venv\Scripts\python scripts/seed_business_data.py
 
 Push-Location frontend
 npm ci
@@ -53,7 +54,7 @@ Pop-Location
 | `LLM_API_KEY` | Your Groq key, required for live chatbot replies |
 | `LLM_PROVIDER` / `LLM_MODEL` | Keep the defaults `groq` / `openai/gpt-oss-20b` |
 
-Open the [storefront](http://127.0.0.1:8016/) and try Brew Buddy. Open the [staff desk](http://127.0.0.1:8016/staff), sign in, and search for `DB10231`. The fixture has 1,000 orders and 120 tickets. All order and ticket records used for the demo are synthetic. `.env` and the SQLite database are ignored by Git. [API docs](http://127.0.0.1:8016/docs) · [Health](http://127.0.0.1:8016/health) · [Readiness](http://127.0.0.1:8016/ready)
+Open the [storefront](http://127.0.0.1:8016/) and try Brew Buddy (products, prices under ₹200, outlets, offers, general trivia, or brewing/storage). Open the [staff desk](http://127.0.0.1:8016/staff), sign in, and search for `DB10231`. The support fixture has 1,000 synthetic orders and 120 synthetic tickets, and `data/business.sqlite3` seeds 5 synthetic demo coffee SKUs, 3 fictional Ahmedabad/Gandhinagar outlets, and sample offers clearly marked as demo data. `.env` and SQLite databases are ignored by Git. [API docs](http://127.0.0.1:8016/docs) · [Health](http://127.0.0.1:8016/health) · [Readiness](http://127.0.0.1:8016/ready)
 
 For frontend development, set the origin to `http://127.0.0.1:5173` and run `npm run dev` from `frontend/` while FastAPI is listening on 8000. The Vite dev proxy forwards API requests. [Docker setup and runtime configuration](docs/production-deployment.md)
 

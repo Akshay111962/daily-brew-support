@@ -1,4 +1,6 @@
-from typing import Literal
+from __future__ import annotations
+
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -21,6 +23,33 @@ class ChatResponse(BaseModel):
     verification_decision: str
     correction_attempted: bool
     intent: str | None = None
+    execution_route: str | None = None
+    memory_status: str | None = None
+    products: list[dict[str, Any]] = Field(default_factory=list)
+    outlets: list[dict[str, Any]] = Field(default_factory=list)
+    suggested_followups: list[str] = Field(default_factory=list)
+
+
+class ChatSessionMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+    intent: str | None = None
+    timestamp: str = ""
+
+
+class ChatSessionResponse(BaseModel):
+    conversation_id: str | None = None
+    memory_status: str
+    messages: list[ChatSessionMessage] = Field(default_factory=list)
+    active_product: str | None = None
+    preferred_outlet: str | None = None
+    preferred_coffee: str | None = None
+    budget_inr: float | None = None
+
+
+class ChatSessionResetResponse(BaseModel):
+    status: Literal["reset"]
+    memory_status: str
 
 
 class ReadinessResponse(BaseModel):

@@ -25,18 +25,26 @@ test("navigation opens on demand and follows the guide anchor", async () => {
 
 test("chat validates input, shows pending, retries and renders API responses", async () => {
   let resolve: (r: Response) => void = () => {};
-  const fetchMock = vi
-    .fn()
-    .mockResolvedValueOnce(new Response(null, { status: 200 }))
-    .mockImplementationOnce(
-      () =>
-        new Promise<Response>((r) => {
-          resolve = r;
-        }),
-    )
-    .mockResolvedValueOnce(
-      Response.json({ answer: "Keep it refrigerated at 2–6°C." }),
-    );
+  const chatCalls: RequestInit[] = [];
+  let attempt = 0;
+  const fetchMock = vi.fn(async (url: string, config?: RequestInit) => {
+    if (url === "/ready") return new Response(null, { status: 200 });
+    if (url.endsWith("/chat/session")) {
+      return Response.json(
+        config?.method === "DELETE"
+          ? { status: "reset", memory_status: "reset" }
+          : { memory_status: "missing", messages: [] },
+      );
+    }
+    chatCalls.push(config ?? {});
+    attempt += 1;
+    if (attempt === 1) {
+      return await new Promise<Response>((r) => {
+        resolve = r;
+      });
+    }
+    return Response.json({ answer: "Keep it refrigerated at 2–6°C." });
+  });
   vi.stubGlobal("fetch", fetchMock);
   const user = userEvent.setup();
   render(<Website />);
@@ -53,8 +61,7 @@ test("chat validates input, shows pending, retries and renders API responses", a
   });
   await user.type(input, "{Enter}");
   expect(screen.getByRole("status").textContent).toContain("brewing a reply");
-  expect(fetchMock.mock.calls[1][0]).toBe("/api/v1/browser/chat");
-  expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+  expect(JSON.parse(String(chatCalls[0].body))).toEqual({
     question: "How should I store cold brew?",
   });
   resolve(new Response(null, { status: 503 }));
@@ -70,21 +77,26 @@ test("chat validates input, shows pending, retries and renders API responses", a
 });
 
 test("chat sends bounded conversation history on follow-up turns", async () => {
-  const fetchMock = vi
-    .fn()
-    .mockResolvedValueOnce(new Response(null, { status: 200 }))
-    .mockResolvedValueOnce(
-      Response.json({
+  const chatCalls: RequestInit[] = [];
+  let attempt = 0;
+  const fetchMock = vi.fn(async (url: string, config?: RequestInit) => {
+    if (url === "/ready") return new Response(null, { status: 200 });
+    if (url.endsWith("/chat/session")) {
+      return Response.json({ memory_status: "missing", messages: [] });
+    }
+    chatCalls.push(config ?? {});
+    attempt += 1;
+    if (attempt === 1) {
+      return Response.json({
         answer: "Cold brew has coffee and water.",
         status: "answered",
-      }),
-    )
-    .mockResolvedValueOnce(
-      Response.json({
-        answer: "One 200 ml bottle has about 150 mg caffeine.",
-        status: "answered",
-      }),
-    );
+      });
+    }
+    return Response.json({
+      answer: "One 200 ml bottle has about 150 mg caffeine.",
+      status: "answered",
+    });
+  });
   vi.stubGlobal("fetch", fetchMock);
   const user = userEvent.setup();
   render(<Website />);
@@ -97,10 +109,10 @@ test("chat sends bounded conversation history on follow-up turns", async () => {
   await user.type(input, "How much caffeine does it have?{Enter}");
   await screen.findByText("One 200 ml bottle has about 150 mg caffeine.");
 
-  expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+  expect(JSON.parse(String(chatCalls[0].body))).toEqual({
     question: "Tell me about cold brew.",
   });
-  expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({
+  expect(JSON.parse(String(chatCalls[1].body))).toEqual({
     question: "How much caffeine does it have?",
     history: [
       { role: "user", content: "Tell me about cold brew." },
@@ -182,28 +194,35 @@ test("staff requires a session, searches orders, edits and saves a draft, then s
 });
 
 test("chat preserves preference turns, clears history completely, and retries without duplicating turns", async () => {
-  const fetchMock = vi
-    .fn()
-    .mockResolvedValueOnce(new Response(null, { status: 200 }))
-    .mockResolvedValueOnce(
-      Response.json({
+  const chatCalls: RequestInit[] = [];
+  let deleted = false;
+  let attempt = 0;
+  const fetchMock = vi.fn(async (url: string, config?: RequestInit) => {
+    if (url === "/ready") return new Response(null, { status: 200 });
+    if (url.endsWith("/chat/session")) {
+      if (config?.method === "DELETE") deleted = true;
+      return Response.json({ memory_status: "reset", messages: [] });
+    }
+    chatCalls.push(config ?? {});
+    attempt += 1;
+    if (attempt === 1) {
+      return Response.json({
         answer: "Would you prefer hot coffee or ready-to-drink cold coffee?",
         status: "answered",
-      }),
-    )
-    .mockResolvedValueOnce(new Response(null, { status: 503 }))
-    .mockResolvedValueOnce(
-      Response.json({
+      });
+    }
+    if (attempt === 2) return new Response(null, { status: 503 });
+    if (attempt === 3) {
+      return Response.json({
         answer: "Instant coffee matches your hot coffee preference.",
         status: "answered",
-      }),
-    )
-    .mockResolvedValueOnce(
-      Response.json({
-        answer: "Hey! Welcome to Daily Brew.",
-        status: "answered",
-      }),
-    );
+      });
+    }
+    return Response.json({
+      answer: "Hey! Welcome to Daily Brew.",
+      status: "answered",
+    });
+  });
   vi.stubGlobal("fetch", fetchMock);
   const user = userEvent.setup();
   render(<Website />);
@@ -219,7 +238,7 @@ test("chat preserves preference turns, clears history completely, and retries wi
   await user.click(await screen.findByRole("button", { name: "Retry" }));
   await screen.findByText("Instant coffee matches your hot coffee preference.");
   expect(screen.getAllByText("Hot coffee.")).toHaveLength(1);
-  expect(JSON.parse(fetchMock.mock.calls[3][1].body)).toEqual({
+  expect(JSON.parse(String(chatCalls[2].body))).toEqual({
     question: "Hot coffee.",
     history: [
       { role: "user", content: "I want something easy." },
@@ -231,9 +250,93 @@ test("chat preserves preference turns, clears history completely, and retries wi
   });
 
   await user.click(screen.getByRole("button", { name: "Clear conversation" }));
+  expect(deleted).toBe(true);
   await user.type(input, "hi{Enter}");
   await screen.findByText("Hey! Welcome to Daily Brew.");
-  expect(JSON.parse(fetchMock.mock.calls[4][1].body)).toEqual({
+  expect(JSON.parse(String(chatCalls[3].body))).toEqual({
     question: "hi",
   });
+});
+
+test("chat restores persisted session messages on open and renders SSE stream plus product and outlet cards", async () => {
+  const sseBody = new ReadableStream({
+    start(controller) {
+      const enc = new TextEncoder();
+      controller.enqueue(
+        enc.encode('event: delta\ndata: {"content":"Original Cold Brew "}\n\n'),
+      );
+      controller.enqueue(
+        enc.encode(
+          `event: done\ndata: ${JSON.stringify({
+            answer: "Original Cold Brew is ₹149 and available at Central.",
+            status: "answered",
+            retrieval_status: "DATABASE",
+            verification_decision: "PASS",
+            correction_attempted: false,
+            memory_status: "persisted",
+            products: [
+              {
+                id: "original_cold_brew",
+                sku: "DB-CB-200",
+                name: "Original Cold Brew",
+                size: "200 ml",
+                price_inr: 149,
+                availability: "available",
+                stock_quantity: 48,
+                rating: 4.8,
+              },
+            ],
+            outlets: [
+              {
+                outlet_id: "daily-brew-ahmedabad-central",
+                name: "Daily Brew Ahmedabad Central",
+                city: "Ahmedabad",
+                locality: "Navrangpura / C.G. Road",
+                opening_hours: "8:00 AM – 10:00 PM daily",
+                demo_address: "Fictional Demo Address",
+                outlet_status: "open",
+              },
+            ],
+            suggested_followups: ["Do you have anything cheaper?"],
+          })}\n\n`,
+        ),
+      );
+      controller.close();
+    },
+  });
+
+  const fetchMock = vi.fn(async (url: string) => {
+    if (url === "/ready") return new Response(null, { status: 200 });
+    if (url.endsWith("/chat/session")) {
+      return Response.json({
+        conversation_id: "abc12345",
+        memory_status: "persisted",
+        messages: [
+          { role: "user", content: "I like cold coffee." },
+          {
+            role: "assistant",
+            content:
+              "Great! Do you prefer ready-to-drink cold brew or making it at home?",
+          },
+        ],
+      });
+    }
+    return new Response(sseBody, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream" },
+    });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const user = userEvent.setup();
+  render(<Website />);
+  await user.click(screen.getByRole("button", { name: "Open Brew Buddy" }));
+  await screen.findByText("I like cold coffee.");
+  const input = screen.getByRole("textbox", { name: "Your question" });
+  await user.type(input, "What is its price and which outlet has it?{Enter}");
+  await screen.findByText(
+    "Original Cold Brew is ₹149 and available at Central.",
+  );
+  await screen.findByText("Original Cold Brew (200 ml)");
+  await screen.findByText("Daily Brew Ahmedabad Central");
+  await screen.findByRole("button", { name: "Do you have anything cheaper?" });
 });

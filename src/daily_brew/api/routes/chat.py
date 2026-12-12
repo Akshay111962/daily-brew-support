@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import hmac
+import json
+from collections.abc import AsyncIterator
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
 
 from daily_brew.api.quotas import require_quota
 from daily_brew.api.schemas.chat import ChatRequest, ChatResponse
 from daily_brew.api.services import BrewBuddyService
+from daily_brew.chatbot.baseline import Result
+from daily_brew.chatbot.memory import MEMORY_ABSOLUTE_TTL
 from daily_brew.core.config import APISettings
 
 router = APIRouter(prefix="/api/v1", tags=["chat"])
@@ -68,19 +73,8 @@ def get_chat_service(request: Request) -> BrewBuddyService:
     return service
 
 
-@router.post("/chat", response_model=ChatResponse)
-async def chat(
-    payload: ChatRequest,
-    request: Request,
-    _: Annotated[None, Depends(require_chat_access)],
-    service: Annotated[BrewBuddyService, Depends(get_chat_service)],
-) -> ChatResponse:
+def _result_to_chat_response(result: Result, request: Request) -> ChatResponse:
     logger = request.app.state.logger
-    result = (
-        await service.answer_question(payload.question, history=payload.history)
-        if payload.history
-        else await service.answer_question(payload.question)
-    )
     logger.info(
         "Chat pipeline usage",
         extra={
@@ -107,9 +101,11 @@ async def chat(
         "abstained" if is_abstained else "answered"
     )
     logger.info(
-        "Chat completed: status=%s intent=%s retrieval=%s decision=%s correction=%s",
+        "Chat completed: status=%s intent=%s route=%s retrieval=%s decision=%s "
+        "correction=%s",
         status,
         result.intent,
+        result.execution_route,
         result.retrieval_status,
         result.final_verification_decision,
         result.correction_attempted,
@@ -121,4 +117,92 @@ async def chat(
         verification_decision=result.final_verification_decision or "ABSTAIN",
         correction_attempted=result.correction_attempted,
         intent=result.intent,
+        execution_route=result.execution_route,
+        memory_status=result.memory_status,
+        products=list(result.products),
+        outlets=list(result.outlets),
+        suggested_followups=list(result.suggested_followups),
     )
+
+
+def _sse_event(event_name: str, payload: dict[str, object]) -> str:
+    return f"event: {event_name}\ndata: {json.dumps(payload)}\n\n"
+
+
+def build_sse_response(
+    *,
+    payload: ChatRequest,
+    request: Request,
+    service: BrewBuddyService,
+    session_token: str | None = None,
+    cookie_name: str | None = None,
+    cookie_secure: bool = False,
+) -> StreamingResponse:
+    issued_token: list[str] = []
+
+    async def _generate() -> AsyncIterator[str]:
+        async for kind, data, tok in service.stream_with_session(
+            payload.question,
+            session_token=session_token,
+            history=payload.history or None,
+        ):
+            if tok and not issued_token:
+                issued_token.append(tok)
+            if kind == "delta":
+                yield _sse_event("delta", {"content": str(data)})
+            elif kind == "done" and isinstance(data, Result):
+                if data.status == "error":
+                    code = data.error or "provider_error"
+                    _, detail = _PROVIDER_ERROR_MAP.get(
+                        code, (502, "Upstream LLM request failed")
+                    )
+                    yield _sse_event("error", {"detail": detail})
+                    return
+                chat_resp = _result_to_chat_response(data, request)
+                yield _sse_event("done", chat_resp.model_dump())
+
+    resp = StreamingResponse(
+        _generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+    if cookie_name and session_token:
+        resp.set_cookie(
+            cookie_name,
+            session_token,
+            max_age=MEMORY_ABSOLUTE_TTL,
+            httponly=True,
+            secure=cookie_secure,
+            samesite="strict",
+            path="/",
+        )
+    return resp
+
+
+@router.post("/chat", response_model=ChatResponse)
+async def chat(
+    payload: ChatRequest,
+    request: Request,
+    _: Annotated[None, Depends(require_chat_access)],
+    service: Annotated[BrewBuddyService, Depends(get_chat_service)],
+) -> ChatResponse | StreamingResponse:
+    accept = request.headers.get("accept", "").lower()
+    if "text/event-stream" in accept and hasattr(service, "stream_with_session"):
+        return build_sse_response(payload=payload, request=request, service=service)
+
+    result = (
+        await service.answer_question(payload.question, history=payload.history)
+        if payload.history
+        else await service.answer_question(payload.question)
+    )
+    return _result_to_chat_response(result, request)
+
+
+@router.post("/chat/stream")
+async def chat_stream(
+    payload: ChatRequest,
+    request: Request,
+    _: Annotated[None, Depends(require_chat_access)],
+    service: Annotated[BrewBuddyService, Depends(get_chat_service)],
+) -> StreamingResponse:
+    return build_sse_response(payload=payload, request=request, service=service)

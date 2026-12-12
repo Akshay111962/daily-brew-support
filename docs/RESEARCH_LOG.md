@@ -1,5 +1,18 @@
 # Engineering research
 
+## Prompt 18 hybrid AI routing, persistent Redis memory, business DB, and SSE — 12 December 2026
+
+Researched current official practices for Groq streaming, FastAPI Server-Sent Events (SSE), Redis sliding+absolute session TTLs via Lua, SQLite schema migrations, and OWASP LLM01/LLM08 memory security:
+
+- **Sources**: Groq Chat Completions streaming API (`console.groq.com/docs/api-reference`), FastAPI `StreamingResponse` (`fastapi.tiangolo.com/advanced/custom-response/#streamingresponse`), Redis atomic Lua session TTL patterns (`redis.io/docs/latest/develop/use-cases/`), SQLite WAL & parameterized migrations (`sqlite.org/wal.html`), and OWASP LLM01/LLM08 persistent-memory poisoning mitigations (`cheatsheetseries.owasp.org`).
+- **Architectural alternatives compared**:
+  - *A. Multi-agent framework (LangGraph) + Kafka/RabbitMQ + second database*: Adds heavy orchestration dependencies, operational overhead, and latency unnecessary for a modular single-service FastAPI + Redis + SQLite system. Rejected.
+  - *B. Client-only conversation history + RAG for every query*: Already proved brittle—browser refresh loses state unless restored from server memory, and routing public knowledge queries through Daily Brew KB causes incorrect abstentions. Rejected.
+  - *C. Modular 4-route hybrid engine + isolated synthetic SQLite Business DB + atomic Lua Redis memory + content-negotiated SSE streaming (selected)*:
+    1. **4-Route Intent Classifier (`DETERMINISTIC` / `DIRECT_LLM` / `DATABASE` / `RAG`+`SAFE_HANDLER`)**: Fast token/entity routing handles greetings, identity, and simple clarifications in `0` LLM calls; routes general knowledge directly to Groq (`DIRECT_LLM`) without touching Daily Brew RAG; queries SQLite `BusinessRepository` (`data/business.sqlite3`, isolated from `data/support.sqlite3` customer PII) for products, prices, stock, outlets, and offers; and preserves hybrid FTS5/BM25 RAG + CRAG/Self-RAG verification for policy and brewing questions.
+    2. **Server-side Redis Memory**: Stores opaque SHA-256-hashed session keys under `{namespace}:chatmem:{hash}` in Redis via atomic Lua scripts enforcing both **30-minute idle TTL** and **24-hour absolute lifetime**, bounded to 20 turns and sanitized structured preferences (prompt-injection isolated), issued solely via HttpOnly `SameSite=Strict` cookies (`__Host-` prefix under HTTPS). Falls back transparently with explicit `memory_status` (`ephemeral_dev` / `degraded`) rather than failing silently.
+    3. **SSE Streaming**: `POST /api/v1/browser/chat` (and dedicated `/chat/stream`) uses FastAPI `StreamingResponse` (`text/event-stream`) via `Accept` negotiation, streaming Groq chunks for `DIRECT_LLM` and streaming verified answers for `RAG`/`DATABASE` while keeping non-streaming JSON callers intact.
+
 ## Prompt 17 conversational state machine, safe context history, and typo normalization — 12 December 2026
 
 Reviewed official OpenAI multi-turn RAG prompt engineering patterns and OWASP LLM01 multi-turn prompt injection guidance before designing Brew Buddy's conversational intelligence fixes:

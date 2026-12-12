@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Annotated, Any, Protocol, Self
 
@@ -161,10 +162,76 @@ class GroqProvider:
             model, system, prompt, response_format=response_format
         )
 
+    async def generate_stream(
+        self, model: str, system: str, question: str
+    ) -> AsyncIterator[str]:
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": question},
+            ],
+            "temperature": 0,
+            "max_completion_tokens": 2048,
+            "include_reasoning": False,
+            "stream": True,
+        }
+        try:
+            async with asyncio.timeout(30):
+                async with self.client.stream(
+                    "POST",
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {self.settings.api_key}"},
+                    json=payload,
+                    timeout=30,
+                ) as response:
+                    if response.status_code in (401, 403):
+                        raise ProviderError("authentication_error")
+                    if response.status_code == 429:
+                        raise ProviderError("rate_limited")
+                    if response.status_code >= 500:
+                        raise ProviderError("provider_unavailable")
+                    if not response.is_success:
+                        raise ProviderError("provider_rejected_request")
+                    emitted = False
+                    async for raw_line in response.aiter_lines():
+                        line = raw_line.strip()
+                        if not line or not line.startswith("data: "):
+                            continue
+                        data_str = line[6:].strip()
+                        if data_str == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(data_str)
+                        except json.JSONDecodeError:
+                            raise ProviderError("invalid_provider_response") from None
+                        choices = chunk.get("choices") or []
+                        if not choices:
+                            continue
+                        delta = choices[0].get("delta") or {}
+                        content = delta.get("content") or ""
+                        if content:
+                            emitted = True
+                            yield content
+                    if not emitted:
+                        raise ProviderError("invalid_provider_response")
+        except (TimeoutError, httpx.TimeoutException):
+            raise ProviderError("timeout") from None
+        except httpx.RequestError:
+            raise ProviderError("connection_error") from None
+
 
 class MockProvider:
     async def generate(self, model: str, system: str, question: str) -> Reply:
         return Reply("MOCK fixture response", None)
+
+    async def generate_stream(
+        self, model: str, system: str, question: str
+    ) -> AsyncIterator[str]:
+        reply = await self.generate(model, system, question)
+        words = reply.answer.split(" ")
+        for idx, token in enumerate(words):
+            yield token if idx == len(words) - 1 else token + " "
 
     async def generate_structured(
         self,
