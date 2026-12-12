@@ -18,6 +18,10 @@ Fill entries as events occur. Link to a diff, test, issue or review that support
 
 ## Independent engineering decision
 
+### Prompt 15 verification observation
+
+The initial Docker rehearsal allowed eight seconds for shutdown with an open TLS connection. Uvicorn was still waiting for connections, and Docker exited the container with code 137. A five-second Uvicorn drain inside a fifteen-second Docker grace period passed the second run on the same image. The runbook records the tested runtime override. [Release assessment](docs/final-release-assessment.md)
+
 ### Prompt 13 verification observation
 
 The first backup publisher used hard links on Windows and POSIX. Windows denied the hard-link operation in the test workspace. The tool now uses Windows' exclusive rename behavior and keeps exclusive hard links on POSIX. The Windows regression checks exercise both successful publication and cleanup after a simulated storage error. [Recovery tests](tests/integration/test_database_recovery.py)
