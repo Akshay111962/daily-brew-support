@@ -106,6 +106,7 @@ class APISettings:
 
 
 DEFAULT_SUPPORT_DB_PATH = Path("data/support.sqlite3")
+DEFAULT_BUSINESS_DB_PATH = Path("data/business.sqlite3")
 DEFAULT_ORDERS_CSV_PATH = Path("data/orders.csv")
 DEFAULT_TICKETS_CSV_PATH = Path("data/tickets.csv")
 
@@ -116,6 +117,7 @@ class SupportSettings:
     db_path: Path = DEFAULT_SUPPORT_DB_PATH
     orders_csv_path: Path = DEFAULT_ORDERS_CSV_PATH
     tickets_csv_path: Path = DEFAULT_TICKETS_CSV_PATH
+    business_db_path: Path = DEFAULT_BUSINESS_DB_PATH
 
     @classmethod
     def load(cls, env_file: Path = Path(".env")) -> SupportSettings:
@@ -124,6 +126,8 @@ class SupportSettings:
         staff_api_key = raw_key or None
         raw_db = (values.get("DAILY_BREW_SUPPORT_DB_PATH") or "").strip()
         db_path = Path(raw_db) if raw_db else DEFAULT_SUPPORT_DB_PATH
+        raw_biz_db = (values.get("DAILY_BREW_BUSINESS_DB_PATH") or "").strip()
+        business_db_path = Path(raw_biz_db) if raw_biz_db else DEFAULT_BUSINESS_DB_PATH
         raw_orders = (values.get("DAILY_BREW_ORDERS_CSV_PATH") or "").strip()
         orders_csv = Path(raw_orders) if raw_orders else DEFAULT_ORDERS_CSV_PATH
         raw_tickets = (values.get("DAILY_BREW_TICKETS_CSV_PATH") or "").strip()
@@ -133,4 +137,5 @@ class SupportSettings:
             db_path=db_path,
             orders_csv_path=orders_csv,
             tickets_csv_path=tickets_csv,
+            business_db_path=business_db_path,
         )

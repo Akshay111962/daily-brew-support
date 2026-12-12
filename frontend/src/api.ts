@@ -46,6 +46,27 @@ export interface ChatHistoryTurn {
   content: string;
 }
 
+export interface ProductCard {
+  id: string;
+  sku: string;
+  name: string;
+  size: string;
+  price_inr: number;
+  availability: string;
+  stock_quantity: number;
+  rating: number;
+}
+
+export interface OutletCard {
+  outlet_id: string;
+  name: string;
+  city: string;
+  locality: string;
+  opening_hours: string;
+  demo_address: string;
+  outlet_status: string;
+}
+
 export interface ChatResponse {
   answer: string;
   status: "answered" | "abstained";
@@ -53,6 +74,98 @@ export interface ChatResponse {
   verification_decision: string;
   correction_attempted: boolean;
   intent?: string | null;
+  execution_route?: string | null;
+  memory_status?: string | null;
+  products?: ProductCard[];
+  outlets?: OutletCard[];
+  suggested_followups?: string[];
+}
+
+export interface ChatSessionResponse {
+  conversation_id?: string | null;
+  memory_status: string;
+  messages: {
+    role: "user" | "assistant";
+    content: string;
+    intent?: string | null;
+    timestamp?: string;
+  }[];
+  active_product?: string | null;
+  preferred_outlet?: string | null;
+  preferred_coffee?: string | null;
+  budget_inr?: number | null;
+}
+
+export async function sendChatWithStream(
+  body: { question: string; history?: ChatHistoryTurn[] },
+  onDelta: (partial: string) => void,
+  signal?: AbortSignal,
+): Promise<ChatResponse> {
+  const response = await fetch(base + "/chat", {
+    method: "POST",
+    signal,
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: {
+      "X-Daily-Brew-Browser": "1",
+      "Content-Type": "application/json",
+      Accept: "text/event-stream, application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw new ApiError(response.status);
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.includes("text/event-stream") || !response.body) {
+    return (await response.json()) as ChatResponse;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let accumulated = "";
+  let finalResponse: ChatResponse | null = null;
+  let currentEvent = "message";
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? "";
+    for (const rawLine of lines) {
+      const line = rawLine.trimEnd();
+      if (!line) {
+        currentEvent = "message";
+        continue;
+      }
+      if (line.startsWith("event:")) {
+        currentEvent = line.slice(6).trim();
+        continue;
+      }
+      if (line.startsWith("data:")) {
+        const dataStr = line.slice(5).trim();
+        if (!dataStr) continue;
+        const parsed = JSON.parse(dataStr) as Record<string, unknown>;
+        if (currentEvent === "delta" && typeof parsed.content === "string") {
+          accumulated += parsed.content;
+          onDelta(accumulated);
+        } else if (currentEvent === "done") {
+          finalResponse = parsed as unknown as ChatResponse;
+        } else if (currentEvent === "error") {
+          throw new ApiError(502);
+        }
+      }
+    }
+  }
+
+  if (finalResponse) return finalResponse;
+  return {
+    answer: accumulated,
+    status: "answered",
+    retrieval_status: "DIRECT_LLM",
+    verification_decision: "PASS",
+    correction_attempted: false,
+  };
 }
 
 export interface Order {

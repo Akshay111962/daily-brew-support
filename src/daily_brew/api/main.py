@@ -24,6 +24,12 @@ from daily_brew.api.browser import router as browser_router
 from daily_brew.api.routes import chat_router, internal_support_router
 from daily_brew.api.schemas import ReadinessResponse
 from daily_brew.api.services import BrewBuddyService
+from daily_brew.business.repository import BusinessRepository
+from daily_brew.business.service import BusinessService
+from daily_brew.chatbot.memory import (
+    DevelopmentMemoryStore,
+    RedisConversationMemoryStore,
+)
 from daily_brew.chatbot.provider import GroqProvider
 from daily_brew.chatbot.retrieval import KnowledgeRetriever
 from daily_brew.core.config import APISettings, LLMSettings, Settings, SupportSettings
@@ -55,8 +61,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if redis
         else DevelopmentAccessStore()
     )
+    memory_store = (
+        RedisConversationMemoryStore(redis, api_settings.redis_namespace)
+        if redis
+        else DevelopmentMemoryStore()
+    )
     app.state.redis = redis
     app.state.access_store = access_store
+    app.state.memory_store = memory_store
     app.state.browser_access = (
         BrowserAccess(
             api_settings.web_origin, api_settings.rate_limit_per_minute, access_store
@@ -72,6 +84,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     retriever: KnowledgeRetriever | None = None
     chat_service: BrewBuddyService | None = None
     support_service: SupportService | None = None
+    business_service: BusinessService | None = None
     chatbot_ready = False
     readiness_reason: str | None = None
 
@@ -81,6 +94,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         support_service = SupportService(support_repo)
     except (OSError, sqlite3.Error):
         logger.error("Internal support storage initialization failed")
+
+    try:
+        business_repo = BusinessRepository(support_settings.business_db_path)
+        business_repo.initialize(seed=True)
+        business_service = BusinessService(business_repo)
+    except (OSError, sqlite3.Error):
+        logger.error("Business catalogue storage initialization failed")
 
     try:
         retriever = KnowledgeRetriever()
@@ -96,7 +116,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             logger.warning("Chatbot disabled: invalid or missing LLM configuration")
         else:
             provider = GroqProvider(http_client, llm_settings)
-            chat_service = BrewBuddyService(retriever, provider, llm_settings.model)
+            chat_service = BrewBuddyService(
+                retriever,
+                provider,
+                llm_settings.model,
+                business_service=business_service,
+                memory_store=memory_store,
+            )
             chatbot_ready = True
 
     app.state.settings = settings
@@ -107,6 +133,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.retriever = retriever
     app.state.chat_service = chat_service
     app.state.support_service = support_service
+    app.state.business_service = business_service
     app.state.chatbot_ready = chatbot_ready
     app.state.readiness_reason = readiness_reason
 

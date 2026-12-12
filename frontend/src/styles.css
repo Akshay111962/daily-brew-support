@@ -490,6 +490,28 @@ footer {
 .suggestions button:hover {
   background: var(--color-peach);
 }
+.chat-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-width: 95%;
+}
+.chat-card {
+  background: #fff9eb;
+  border: 1px solid #8f5a324d;
+  border-radius: 10px;
+  padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.76rem;
+}
+.chat-card strong {
+  color: #3f2113;
+}
+.chat-card span {
+  color: #6a4029;
+}
 .error {
   color: #8b2819;
 }

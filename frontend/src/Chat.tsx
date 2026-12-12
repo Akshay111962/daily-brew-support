@@ -1,14 +1,45 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Coffee, RotateCcw, X } from "lucide-react";
-import { api, type ChatHistoryTurn, type ChatResponse } from "./api";
+import {
+  api,
+  sendChatWithStream,
+  type ChatHistoryTurn,
+  type ChatSessionResponse,
+  type OutletCard,
+  type ProductCard,
+} from "./api";
 
 const suggestions = [
+  "What coffees do you offer?",
   "How should I store cold brew?",
-  "How do I make cold brew at home?",
-  "How much caffeine is in a bottle?",
-  "How long does delivery take?",
+  "Best coffee under ₹200",
+  "Where are your outlets?",
 ];
-type Turn = { question: string; answer?: string; error?: string };
+
+type Turn = {
+  question: string;
+  answer?: string;
+  streaming?: string;
+  error?: string;
+  products?: ProductCard[];
+  outlets?: OutletCard[];
+  followups?: string[];
+};
+
+function groupSessionMessages(
+  messages: ChatSessionResponse["messages"],
+): Turn[] {
+  const restored: Turn[] = [];
+  for (const item of messages) {
+    if (item.role === "user") {
+      restored.push({ question: item.content });
+    } else if (item.role === "assistant" && restored.length > 0) {
+      const last = restored[restored.length - 1];
+      if (!last.answer) last.answer = item.content;
+    }
+  }
+  return restored;
+}
 
 export function Chat({
   open,
@@ -21,6 +52,7 @@ export function Chat({
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState<boolean | null>(null);
+  const [memoryStatus, setMemoryStatus] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
   const panel = useRef<HTMLElement>(null);
   const launcher = useRef<HTMLButtonElement>(null);
@@ -34,6 +66,27 @@ export function Chat({
       (response) => setReady(response.ok),
       () => {
         if (!controller.signal.aborted) setReady(false);
+      },
+    );
+    api<ChatSessionResponse>(
+      "/chat/session",
+      "GET",
+      undefined,
+      controller.signal,
+    ).then(
+      (session) => {
+        if (controller.signal.aborted || !session) return;
+        setMemoryStatus(session.memory_status);
+        if (session.messages?.length) {
+          setTurns((previous) =>
+            previous.length === 0
+              ? groupSessionMessages(session.messages)
+              : previous,
+          );
+        }
+      },
+      () => {
+        // Ignore session bootstrap errors when unavailable
       },
     );
     return () => controller.abort();
@@ -54,6 +107,10 @@ export function Chat({
     setTurns([]);
     setInput("");
     setBusy(false);
+    api("/chat/session", "DELETE").then(
+      () => setMemoryStatus("reset"),
+      () => setMemoryStatus(null),
+    );
   }
 
   async function send(value: string, retry?: number) {
@@ -81,20 +138,37 @@ export function Chat({
       );
     update({ question });
     try {
-      const result = await api<ChatResponse>(
-        "/chat",
-        "POST",
+      const result = await sendChatWithStream(
         history.length > 0 ? { question, history } : { question },
+        (partial) => {
+          if (!controller.signal.aborted) {
+            setTurns((previous) =>
+              previous.map((turn, i) =>
+                i === (retry ?? previous.length - 1)
+                  ? { question, streaming: partial }
+                  : turn,
+              ),
+            );
+          }
+        },
         controller.signal,
       );
-      if (!controller.signal.aborted)
+      if (!controller.signal.aborted) {
+        if (result.memory_status) setMemoryStatus(result.memory_status);
         setTurns((previous) =>
           previous.map((turn, i) =>
             i === (retry ?? previous.length - 1)
-              ? { question, answer: result.answer }
+              ? {
+                  question,
+                  answer: result.answer,
+                  products: result.products,
+                  outlets: result.outlets,
+                  followups: result.suggested_followups,
+                }
               : turn,
           ),
         );
+      }
       setReady(true);
     } catch (error) {
       if (!controller.signal.aborted)
@@ -160,12 +234,17 @@ export function Chat({
           </header>
           <div className="chat-log" ref={list} role="log" aria-live="polite">
             <p className="bubble">
-              Hi! I’m Brew Buddy. Ask me about your coffee, brewing, storage or
-              delivery.
+              Hi! I’m Brew Buddy. Ask me about our coffees, prices, outlets,
+              brewing, storage, or anything general!
             </p>
             {ready === false && (
               <p className="chat-note">
                 Brew Buddy may be temporarily unavailable.
+              </p>
+            )}
+            {memoryStatus === "degraded" && (
+              <p className="chat-note">
+                Persistent session memory is temporarily degraded.
               </p>
             )}
             {turns.length === 0 && (
@@ -180,7 +259,53 @@ export function Chat({
             {turns.map((turn, i) => (
               <div className="chat-turn" key={i}>
                 <p className="bubble sent">{turn.question}</p>
+                {turn.streaming && !turn.answer && (
+                  <p className="bubble">{turn.streaming}</p>
+                )}
                 {turn.answer && <p className="bubble">{turn.answer}</p>}
+                {turn.products && turn.products.length > 0 && (
+                  <div className="chat-cards" aria-label="Product options">
+                    {turn.products.slice(0, 3).map((p) => (
+                      <div className="chat-card" key={p.id}>
+                        <strong>
+                          {p.name} ({p.size})
+                        </strong>
+                        <span>
+                          ₹{Math.round(p.price_inr)} ·{" "}
+                          {p.availability.replace(/_/g, " ")} · ★{p.rating}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {turn.outlets && turn.outlets.length > 0 && (
+                  <div className="chat-cards" aria-label="Demo outlets">
+                    {turn.outlets.slice(0, 3).map((o) => (
+                      <div className="chat-card" key={o.outlet_id}>
+                        <strong>{o.name}</strong>
+                        <span>
+                          {o.locality} · {o.opening_hours}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {i === turns.length - 1 &&
+                  turn.followups &&
+                  turn.followups.length > 0 &&
+                  !busy && (
+                    <div className="suggestions" aria-label="Follow-up options">
+                      {turn.followups.map((f) => (
+                        <button
+                          type="button"
+                          key={f}
+                          onClick={() => void send(f)}
+                        >
+                          {f}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 {turn.error && (
                   <div className="bubble error">
                     <p>{turn.error}</p>
@@ -195,7 +320,7 @@ export function Chat({
                 )}
               </div>
             ))}
-            {busy && (
+            {busy && !turns[turns.length - 1]?.streaming && (
               <p className="bubble" role="status">
                 Brew Buddy is brewing a reply…
               </p>
