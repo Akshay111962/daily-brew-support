@@ -17,6 +17,7 @@ const links = [
   ["Coffee", "#coffee"],
   ["Brew guide", "#guide"],
   ["FAQs", "#faq"],
+  ["Staff sign-in", "/staff"],
 ];
 const products = [
   {
@@ -272,8 +273,13 @@ export function Website() {
       <footer>
         <div className="shell footer-inner">
           <Brand />
+          <small>
+            Demo only. Products, outlets, inventory and support records are
+            synthetic.
+          </small>
           <a href="#faq">FAQs</a>
           <a href="/staff">Staff sign-in</a>
+          <a href="/third-party-notices.txt">Third-party notices</a>
         </div>
       </footer>
       <Chat open={chat} setOpen={setChat} />

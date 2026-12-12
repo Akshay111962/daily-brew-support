@@ -12,6 +12,15 @@ Browser requests use `/api/v1/browser`. The browser and programmatic chat endpoi
 
 Shared Redis uses atomic fixed windows with independent quotas for chat, login, browser staff and programmatic staff operations. Production Redis failures deny affected operations and make readiness unavailable. Dashboard results use server-side limits and offsets. SQLite still persists support data and drafts on a local volume. A shared staff credential provides no per-operator identity. [Production controls](production-deployment.md)
 
+Free demo mode initializes the business and support databases before accepting
+traffic. The support importer inserts missing fixture records transactionally
+and keeps existing records and drafts. The API also applies a shared new-session
+limit and an atomic Redis LLM budget at the Groq provider boundary. All calls
+reserve request and estimated token budgets plus a short-lived concurrency slot.
+The configured HTTPS origin drives secure browser cookies. Render's Docker service
+uses ephemeral SQLite and connects to nonpersistent Key Value privately.
+[Render demo deployment](prompt20-render-free-deployment.md)
+
 Uvicorn serves a single FastAPI ASGI application hosting both the Part B Brew Buddy chatbot (`/health`, `/ready`, `/api/v1/chat`, `/api/v1/chat/stream`, `/api/v1/browser/chat*`) and the Part C internal support API (`/api/v1/internal/*`). During lifespan startup the application reads logging, API security, support storage, and optional LLM settings, builds one `httpx.AsyncClient` connection pool, one `KnowledgeRetriever` index, one `BusinessService` over `BusinessRepository` (`data/business.sqlite3`, synthetic demo catalogue/outlets/offers initialized on startup), one `BrewBuddyService` wired with `RedisConversationMemoryStore` (when Redis is configured) or `DevelopmentMemoryStore`, a `SlidingWindowRateLimiter`, and initializes `SupportRepository` + `SupportService` on `app.state`, closing the retriever and HTTP client on shutdown. A logging configuration error stops startup; missing/invalid LLM credentials leave the chatbot unready without breaking liveness or internal support endpoints. `GET /health` returns a constant JSON response for process liveness only, while `GET /ready` checks retrieval and LLM readiness separately. `POST /api/v1/chat` and `/api/v1/chat/stream` enforce API access control (`DAILY_BREW_API_KEY` or loopback-only local access) and delegate to `daily_brew.chatbot.baseline.ask` / `stream_ask` (with `verification_mode="deterministic"`). The internal endpoints under `/api/v1/internal/*` require a separate `SUPPORT_STAFF_API_KEY` via `X-Support-API-Key` (failing closed with `503` when unconfigured), isolate blocking SQLite I/O via `anyio.to_thread.run_sync`, and keep the order database completely inaccessible to the public LLM.
 
 | Module | Responsibility |

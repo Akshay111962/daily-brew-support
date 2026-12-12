@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Coffee, RotateCcw, X } from "lucide-react";
 import {
   api,
+  ApiError,
   sendChatWithStream,
   type ChatHistoryTurn,
   type ChatSessionResponse,
@@ -21,6 +22,7 @@ type Turn = {
   answer?: string;
   streaming?: string;
   error?: string;
+  retryAt?: number;
   products?: ProductCard[];
   outlets?: OutletCard[];
   followups?: string[];
@@ -57,6 +59,24 @@ export function Chat({
   const panel = useRef<HTMLElement>(null);
   const launcher = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
+
+  const nextRetry = Math.min(...turns.map((turn) => turn.retryAt ?? Infinity));
+  useEffect(() => {
+    if (!Number.isFinite(nextRetry)) return;
+    const timer = window.setTimeout(
+      () => {
+        setTurns((current) =>
+          current.map((turn) =>
+            turn.retryAt && turn.retryAt <= Date.now()
+              ? { ...turn, retryAt: undefined }
+              : turn,
+          ),
+        );
+      },
+      Math.min(2_147_483_647, Math.max(0, nextRetry - Date.now())),
+    );
+    return () => window.clearTimeout(timer);
+  }, [nextRetry]);
 
   useEffect(() => {
     if (!open) return;
@@ -178,9 +198,14 @@ export function Chat({
               ? {
                   question,
                   error:
-                    error instanceof Error && error.name === "Error"
+                    error instanceof ApiError
                       ? error.message
-                      : "Could not connect. Please try again.",
+                      : "Could not connect. The demo may be waking up. Please try again.",
+                  retryAt:
+                    error instanceof ApiError && error.retryAfter
+                      ? Date.now() +
+                        Math.min(error.retryAfter, 86400 * 365) * 1000
+                      : undefined,
                 }
               : turn,
           ),
@@ -239,7 +264,8 @@ export function Chat({
             </p>
             {ready === false && (
               <p className="chat-note">
-                Brew Buddy may be temporarily unavailable.
+                Brew Buddy may be waking up. The first request can take about a
+                minute.
               </p>
             )}
             {memoryStatus === "degraded" && (
@@ -311,10 +337,10 @@ export function Chat({
                     <p>{turn.error}</p>
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || Boolean(turn.retryAt)}
                       onClick={() => void send(turn.question, i)}
                     >
-                      Retry
+                      {turn.retryAt ? "Retry later" : "Retry"}
                     </button>
                   </div>
                 )}

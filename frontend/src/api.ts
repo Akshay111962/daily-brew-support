@@ -2,17 +2,32 @@ const base = "/api/v1/browser";
 let csrf: string | null = null;
 
 export class ApiError extends Error {
-  constructor(public status: number) {
+  constructor(
+    public status: number,
+    public retryAfter?: number,
+    detail?: string,
+  ) {
     super(
-      status === 429
-        ? "Too many requests. Please try again shortly."
-        : status === 401
-          ? "Sign-in required or credential invalid."
-          : status === 422
-            ? "Check your input and try again."
-            : "The service is unavailable right now. Please try again.",
+      detail ??
+        (status === 429
+          ? "Too many requests. Please try again shortly."
+          : status === 401
+            ? "Sign-in required or credential invalid."
+            : status === 422
+              ? "Check your input and try again."
+              : "The service is unavailable right now. The demo may be waking up. Please try again."),
     );
   }
+}
+
+function retrySeconds(value: unknown): number | undefined {
+  const seconds =
+    typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+  return typeof seconds === "number" &&
+    Number.isSafeInteger(seconds) &&
+    seconds > 0
+    ? seconds
+    : undefined;
 }
 
 export async function api<T>(
@@ -36,7 +51,11 @@ export async function api<T>(
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (path.startsWith("/staff/") && response.status === 401) csrf = null;
-  if (!response.ok) throw new ApiError(response.status);
+  if (!response.ok)
+    throw new ApiError(
+      response.status,
+      retrySeconds(response.headers.get("Retry-After")),
+    );
   if (path === "/staff/session") csrf = response.headers.get("X-CSRF-Token");
   return (response.status === 204 ? undefined : await response.json()) as T;
 }
@@ -113,7 +132,11 @@ export async function sendChatWithStream(
     },
     body: JSON.stringify(body),
   });
-  if (!response.ok) throw new ApiError(response.status);
+  if (!response.ok)
+    throw new ApiError(
+      response.status,
+      retrySeconds(response.headers.get("Retry-After")),
+    );
   const contentType = response.headers.get("content-type") ?? "";
   if (!contentType.includes("text/event-stream") || !response.body) {
     return (await response.json()) as ChatResponse;
@@ -152,7 +175,12 @@ export async function sendChatWithStream(
         } else if (currentEvent === "done") {
           finalResponse = parsed as unknown as ChatResponse;
         } else if (currentEvent === "error") {
-          throw new ApiError(502);
+          await reader.cancel();
+          throw new ApiError(
+            typeof parsed.status === "number" ? parsed.status : 502,
+            retrySeconds(parsed.retry_after_seconds),
+            typeof parsed.detail === "string" ? parsed.detail : undefined,
+          );
         }
       }
     }

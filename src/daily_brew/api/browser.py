@@ -26,7 +26,7 @@ from daily_brew.api.schemas.support import (
     ReplyDraftResponse,
     SupportFlagsResponse,
 )
-from daily_brew.api.services import BrewBuddyService
+from daily_brew.api.services import BrewBuddyService, ChatSession
 from daily_brew.chatbot.memory import (
     MEMORY_ABSOLUTE_TTL,
     is_valid_session_token,
@@ -79,6 +79,21 @@ async def browser_access(request: Request) -> BrowserAccess:
 Browser = Annotated[BrowserAccess, Depends(browser_access)]
 router = APIRouter(prefix="/api/v1/browser", include_in_schema=False)
 staff = APIRouter(prefix="/staff")
+
+
+async def _chat_session(
+    request: Request, access: BrowserAccess, service: BrewBuddyService
+) -> ChatSession:
+    raw_token = request.cookies.get(access.chat_cookie)
+    session = await service.load_or_create_memory(
+        raw_token if is_valid_session_token(raw_token) else None
+    )
+    settings = request.app.state.api_settings
+    if settings.free_demo and session[2] != "persisted":
+        await require_quota(
+            request, "new_chat_session", settings.new_sessions_per_minute
+        )
+    return session
 
 
 class LoginRequest(BaseModel):
@@ -186,16 +201,12 @@ async def browser_chat(
 ) -> ChatResponse | StreamingResponse:
     await require_quota(request, "chat", access.chat_limit)
     accept = request.headers.get("accept", "").lower()
-    raw_token = request.cookies.get(access.chat_cookie)
     if "text/event-stream" in accept and hasattr(service, "stream_with_session"):
-        chat_session = await service.load_or_create_memory(
-            raw_token if is_valid_session_token(raw_token) else None
-        )
         return chat_routes.build_sse_response(
             payload=payload,
             request=request,
             service=service,
-            session=chat_session,
+            session=await _chat_session(request, access, service),
             cookie_name=access.chat_cookie,
             cookie_secure=access.secure,
         )
@@ -206,7 +217,7 @@ async def browser_chat(
     ):
         result, token, _ = await service.answer_with_session(
             payload.question,
-            session_token=(raw_token if is_valid_session_token(raw_token) else None),
+            session=await _chat_session(request, access, service),
             history=payload.history or None,
         )
         _set_chat_cookie(response, access, token)
@@ -223,15 +234,11 @@ async def browser_chat_stream(
     service: Annotated[BrewBuddyService, Depends(chat_routes.get_chat_service)],
 ) -> StreamingResponse:
     await require_quota(request, "chat", access.chat_limit)
-    raw_token = request.cookies.get(access.chat_cookie)
-    chat_session = await service.load_or_create_memory(
-        raw_token if is_valid_session_token(raw_token) else None
-    )
     return chat_routes.build_sse_response(
         payload=payload,
         request=request,
         service=service,
-        session=chat_session,
+        session=await _chat_session(request, access, service),
         cookie_name=access.chat_cookie,
         cookie_secure=access.secure,
     )

@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from pathlib import Path
 from time import perf_counter
@@ -112,6 +113,7 @@ class Result:
     latency_ms: float
     status: str
     error: str | None = None
+    retry_after_seconds: int | None = None
     answer: str | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
@@ -645,6 +647,7 @@ async def ask(
                 (perf_counter() - route_start) * 1000,
                 "error",
                 error=str(exc),
+                retry_after_seconds=exc.retry_after_seconds,
                 answer=None,
                 input_tokens=usage.prompt_tokens if usage else None,
                 output_tokens=usage.completion_tokens if usage else None,
@@ -907,6 +910,7 @@ async def ask(
             retrieval.retrieval_latency_ms + init_ms,
             "error",
             error=str(exc),
+            retry_after_seconds=exc.retry_after_seconds,
             answer=None,
             input_tokens=usage.prompt_tokens if usage else None,
             output_tokens=usage.completion_tokens if usage else None,
@@ -1279,14 +1283,16 @@ async def stream_ask(
         stream_usage: Usage | None = None
         llm_start = perf_counter()
         try:
-            async for delta in provider.generate_stream(  # type: ignore[attr-defined]
+            stream = provider.generate_stream(  # type: ignore[attr-defined]
                 model, DIRECT_LLM_INSTRUCTIONS, resolution.resolved_question
-            ):
-                if isinstance(delta, Usage):
-                    stream_usage = delta
-                    continue
-                chunks.append(delta)
-                yield ("delta", delta)
+            )
+            async with aclosing(stream):
+                async for delta in stream:
+                    if isinstance(delta, Usage):
+                        stream_usage = delta
+                        continue
+                    chunks.append(delta)
+                    yield ("delta", delta)
         except ProviderError as exc:
             llm_ms = (perf_counter() - llm_start) * 1000
             yield (
@@ -1297,6 +1303,7 @@ async def stream_ask(
                     (perf_counter() - route_start) * 1000,
                     "error",
                     error=str(exc),
+                    retry_after_seconds=exc.retry_after_seconds,
                     retrieval_status="DIRECT_LLM",
                     llm_latency_ms=llm_ms,
                     intent=route.intent,

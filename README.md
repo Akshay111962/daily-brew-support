@@ -2,6 +2,12 @@
 
 [Brew Buddy live acceptance and Redis rehearsal](docs/prompt19-live-acceptance.md)
 
+[Render Free demo deployment setup and release status](docs/prompt20-render-free-deployment.md)
+
+Demo products, outlets, inventory and support records are synthetic. The Render
+configuration uses ephemeral SQLite and nonpersistent Key Value. The runbook
+covers local rehearsal, Dashboard setup, free-tier limits and the public release gate.
+
 Daily Brew is a take-home project built with Python 3.13, FastAPI, React, TypeScript and Vite.
 
 - **Part B · Brew Buddy** combines four query execution routes — deterministic social/navigation handlers (`DETERMINISTIC`), Direct LLM general knowledge (`DIRECT_LLM`), a synthetic demo business SQLite database (`daily_brew.business`, covering 5 products, 3 Ahmedabad/Gandhinagar outlets, inventory levels, and active/expired promotional offers via `DATABASE`), and hybrid sparse RAG + verification + deterministic response repair (`RAG`/`SAFE_HANDLER`) — backed by server-side Redis session memory (`daily_brew.chatbot.memory` with 30-minute idle + 24-hour absolute TTL) and SSE response streaming. It offers support when the available evidence cannot answer a business or policy question.
@@ -57,6 +63,8 @@ Pop-Location
 | `LLM_PROVIDER` / `LLM_MODEL` | Keep the defaults `groq` / `openai/gpt-oss-20b` |
 
 Open the [storefront](http://127.0.0.1:8016/) and try Brew Buddy (products, prices under ₹200, outlets, offers, general trivia, or brewing/storage). Open the [staff desk](http://127.0.0.1:8016/staff), sign in, and search for `DB10231`. The support fixture has 1,000 synthetic orders and 120 synthetic tickets, and `data/business.sqlite3` seeds 5 synthetic demo coffee SKUs, 3 fictional Ahmedabad/Gandhinagar outlets, and sample offers clearly marked as demo data. `.env` and SQLite databases are ignored by Git. [API docs](http://127.0.0.1:8016/docs) · [Health](http://127.0.0.1:8016/health) · [Readiness](http://127.0.0.1:8016/ready)
+
+Choose **Staff sign-in** in the storefront navigation to open the protected staff desk. On mobile, open the navigation menu first.
 
 For frontend development, set the origin to `http://127.0.0.1:5173` and run `npm run dev` from `frontend/` while FastAPI is listening on 8000. The Vite dev proxy forwards API requests. [Docker setup and runtime configuration](docs/production-deployment.md)
 

@@ -1,0 +1,60 @@
+# yaml-language-server: $schema=https://render.com/schema/render.yaml.json
+services:
+  - type: web
+    name: daily-brew
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: prompt20-render-free-deployment
+    autoDeployTrigger: "off"
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: DAILY_BREW_MODE
+        value: production
+      - key: DAILY_BREW_FREE_DEMO
+        value: "true"
+      - key: DAILY_BREW_EXPOSE_DOCS
+        value: "false"
+      - key: DAILY_BREW_REDIS_URL
+        fromService:
+          type: keyvalue
+          name: daily-brew-memory
+          property: connectionString
+      - key: DAILY_BREW_API_KEY
+        generateValue: true
+      - key: SUPPORT_STAFF_API_KEY
+        generateValue: true
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_PROVIDER
+        value: groq
+      - key: LLM_MODEL
+        value: openai/gpt-oss-20b
+      - key: DAILY_BREW_BUSINESS_DB_PATH
+        value: /app/data/business.sqlite3
+      - key: DAILY_BREW_SUPPORT_DB_PATH
+        value: /app/data/support.sqlite3
+      - key: DAILY_BREW_ORDERS_CSV_PATH
+        value: /app/demo/orders.csv
+      - key: DAILY_BREW_TICKETS_CSV_PATH
+        value: /app/demo/tickets.csv
+      - key: DAILY_BREW_RATE_LIMIT_PER_MINUTE
+        value: "30"
+      - key: DAILY_BREW_NEW_SESSIONS_PER_MINUTE
+        value: "12"
+      - key: DAILY_BREW_LLM_RPM_LIMIT
+        value: "10"
+      - key: DAILY_BREW_LLM_RPD_LIMIT
+        value: "100"
+      - key: DAILY_BREW_LLM_SESSION_RPM_LIMIT
+        value: "5"
+      - key: DAILY_BREW_LLM_MAX_CONCURRENT
+        value: "3"
+  - type: keyvalue
+    name: daily-brew-memory
+    plan: free
+    region: singapore
+    ipAllowList: []
+    persistenceMode: "off"
+    maxmemoryPolicy: noeviction

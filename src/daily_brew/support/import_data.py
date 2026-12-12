@@ -256,6 +256,7 @@ def import_support_csv(
     tickets_csv: Path,
     *,
     fail_on_invalid: bool = True,
+    preserve_existing: bool = False,
 ) -> ImportSummary:
     """Validate and idempotently import orders and tickets into SQLite in one txn."""
     order_records, order_errors = _parse_orders_csv(orders_csv)
@@ -283,6 +284,7 @@ def import_support_csv(
 
     with closing(repo._connect()) as conn:
         with conn:
+            conn.execute("BEGIN IMMEDIATE")
             existing_orders = {
                 row["order_id"]: row
                 for row in conn.execute("SELECT * FROM orders").fetchall()
@@ -323,7 +325,7 @@ def import_support_csv(
                         and prev["items"] == order.items
                         and float(prev["total"]) == order.total
                     )
-                    if unchanged:
+                    if unchanged or preserve_existing:
                         orders_skipped += 1
                     else:
                         conn.execute(
@@ -375,7 +377,7 @@ def import_support_csv(
                         and prev_t["message"] == ticket.message
                         and prev_t["status"] == ticket.status
                     )
-                    if unchanged_t:
+                    if unchanged_t or preserve_existing:
                         tickets_skipped += 1
                     else:
                         conn.execute(
