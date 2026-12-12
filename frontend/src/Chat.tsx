@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Coffee, RotateCcw, X } from "lucide-react";
-import { api, type ChatResponse } from "./api";
+import { api, type ChatHistoryTurn, type ChatResponse } from "./api";
 
 const suggestions = [
   "How should I store cold brew?",
@@ -59,6 +59,16 @@ export function Chat({
   async function send(value: string, retry?: number) {
     const question = value.trim();
     if (request.current || !question || [...question].length > 500) return;
+    const priorTurns = retry === undefined ? turns : turns.slice(0, retry);
+    const history: ChatHistoryTurn[] = priorTurns
+      .filter((t): t is { question: string; answer: string } =>
+        Boolean(t.answer),
+      )
+      .flatMap((t) => [
+        { role: "user" as const, content: t.question },
+        { role: "assistant" as const, content: t.answer },
+      ])
+      .slice(-10);
     const controller = new AbortController();
     request.current = controller;
     setInput("");
@@ -74,7 +84,7 @@ export function Chat({
       const result = await api<ChatResponse>(
         "/chat",
         "POST",
-        { question },
+        history.length > 0 ? { question, history } : { question },
         controller.signal,
       );
       if (!controller.signal.aborted)

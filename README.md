@@ -2,10 +2,10 @@
 
 Daily Brew is a take-home project built with Python 3.13, FastAPI, React, TypeScript and Vite.
 
-- **Part B · Brew Buddy** answers coffee and delivery questions using a curated knowledge base, evidence retrieval and answer verification. It offers support when the available evidence cannot answer a question.
+- **Part B · Brew Buddy** answers coffee and delivery questions using deterministic 21-intent conversational routing (`daily_brew.chatbot.routing`), a stateless bounded preference/follow-up state machine (`daily_brew.chatbot.context`), hybrid sparse retrieval (`daily_brew.chatbot.retrieval`), grounded KB product/budget handlers (`daily_brew.chatbot.catalogue`), and answer verification (`daily_brew.chatbot.verification`). It offers support when the available evidence cannot answer a question.
 - **Part C · Staff desk** searches synthetic orders by phone, order ID or AWB, shows customer order history and open tickets, flags shipping delays and repeat contacts, and saves suggested replies as editable, unsent drafts.
 
-[Five-minute demo script](docs/final-demo-script.md) · [Assignment checklist](docs/assignment-requirements-checklist.md) · [AI notes](AI_NOTES.md) · [AI session logs](ai-logs/README.md) · [Release assessment](docs/final-release-assessment.md)
+[Five-minute demo script](docs/final-demo-script.md) · [Assignment checklist](docs/assignment-requirements-checklist.md) · [Prompt 16 intelligent chatbot](docs/prompt16-intelligent-chatbot.md) · [Prompt 17 conversational intelligence](docs/prompt17-conversational-intelligence.md) · [AI notes](AI_NOTES.md) · [AI session logs](ai-logs/README.md) · [Release assessment](docs/final-release-assessment.md)
 
 ![Daily Brew storefront served by the verified local container](docs/screenshots/storefront.jpg)
 

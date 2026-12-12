@@ -41,12 +41,18 @@ export async function api<T>(
   return (response.status === 204 ? undefined : await response.json()) as T;
 }
 
+export interface ChatHistoryTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
 export interface ChatResponse {
   answer: string;
   status: "answered" | "abstained";
   retrieval_status: string;
   verification_decision: string;
   correction_attempted: boolean;
+  intent?: string | null;
 }
 
 export interface Order {
