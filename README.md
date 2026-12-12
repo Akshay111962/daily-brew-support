@@ -1,12 +1,21 @@
 # Daily Brew
 
-[Brew Buddy live acceptance and Redis rehearsal](docs/prompt19-live-acceptance.md)
+## Live Demo
 
-[Render Free demo deployment setup and release status](docs/prompt20-render-free-deployment.md)
+**[Try Daily Brew on Render](https://daily-brew-fi8p.onrender.com)**
 
-Demo products, outlets, inventory and support records are synthetic. The Render
-configuration uses ephemeral SQLite and nonpersistent Key Value. The runbook
-covers local rehearsal, Dashboard setup, free-tier limits and the public release gate.
+Hosted on **Render Free**.
+
+### Deployment information
+
+Render can spin down the free instance after inactivity. The first request
+after inactivity can take about 50 seconds or longer. Daily Brew is an
+academic demo with synthetic products, outlets, inventory and support records.
+The free deployment uses ephemeral SQLite and nonpersistent Key Value, so
+changes can be lost when the services restart. Use this deployment for evaluation.
+
+[Render Free deployment runbook](docs/prompt20-render-free-deployment.md)
+· [Brew Buddy live acceptance and Redis rehearsal](docs/prompt19-live-acceptance.md)
 
 Daily Brew is a take-home project built with Python 3.13, FastAPI, React, TypeScript and Vite.
 
