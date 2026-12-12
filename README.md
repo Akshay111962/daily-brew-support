@@ -1,123 +1,102 @@
 # Daily Brew
 
-Daily Brew is a **Python 3.13, FastAPI, React, TypeScript and Vite** take-home project. Part B is Brew Buddy, a coffee support chatbot with retrieval, answer verification and safe abstention. Part C is a staff dashboard for order lookup, ticket review, flags and unsent reply drafts. SQLite stores support records. Redis shares sessions and quotas in production.
+Daily Brew is a take-home project built with Python 3.13, FastAPI, React, TypeScript and Vite.
 
-[Reviewer walkthrough](docs/demo-walkthrough.md) · [Assignment checklist](docs/assignment-requirements-checklist.md) · [Final release assessment](docs/final-release-assessment.md) · [Docker setup](docs/production-deployment.md) · [Backup and recovery](docs/database-backup-recovery.md)
+- **Part B · Brew Buddy** answers coffee and delivery questions using a curated knowledge base, evidence retrieval and answer verification. It offers support when the available evidence cannot answer a question.
+- **Part C · Staff desk** searches synthetic orders by phone, order ID or AWB, shows customer order history and open tickets, flags shipping delays and repeat contacts, and saves suggested replies as editable, unsent drafts.
+
+[Five-minute demo script](docs/final-demo-script.md) · [Assignment checklist](docs/assignment-requirements-checklist.md) · [AI notes](AI_NOTES.md) · [AI session logs](ai-logs/README.md) · [Release assessment](docs/final-release-assessment.md)
 
 ![Daily Brew storefront served by the verified local container](docs/screenshots/storefront.jpg)
 
+## Architecture
+
 ```mermaid
 flowchart LR
-  Browser["Storefront and staff UI"] --> API["FastAPI and browser security"]
-  API --> RAG["Brew Buddy retrieval and verification"]
+  Browser["Storefront and staff desk"] --> API["FastAPI"]
+  API --> RAG["Retrieval and answer verification"]
   RAG --> KB["Coffee knowledge base"]
-  RAG --> Groq["Groq provider"]
-  API --> Support["Internal support"]
-  Support --> SQLite["SQLite WAL"]
-  API --> Redis["Redis sessions and quotas"]
+  RAG --> Groq["Groq GPT-OSS 20B"]
+  API --> Staff["Order and ticket services"]
+  Staff --> SQLite["Indexed SQLite in WAL mode"]
+  API --> Redis["Production sessions and quotas"]
 ```
 
-The original 15-question live baseline passed **9/15**. A later grounded run passed **15/15** core questions and **24/25** with the holdout included, with a **$0.00282990** uncached list-price estimate for that 25-question run. Coverage and latency are documented alongside each benchmark. The separate 100,000-order search benchmark reports P95s by key type below. [Baseline](docs/baseline-evaluation.md) · [Grounded comparison](docs/prompt9-serving-completeness.md)
+[Architecture details](docs/architecture.md) · [Contributor instructions](AGENTS.md)
 
-## Customer site and staff desk
+## Five-minute local quick start
 
-Run the Python setup below, then run `npm ci` in `frontend/` with Node 24. Set `DAILY_BREW_WEB_ORIGIN=http://127.0.0.1:5173` in the root `.env`, start Uvicorn on loopback port 8000 from the root, and run `npm run dev` from `frontend/`. Open [Daily Brew](http://127.0.0.1:5173/) or the [staff desk](http://127.0.0.1:5173/staff). The Vite proxy forwards browser API and readiness requests.
-
-Brew Buddy requires the existing Groq configuration. Staff sign-in exchanges the existing `SUPPORT_STAFF_API_KEY` for an eight-hour HttpOnly session cookie. Set this key in the backend environment and import the support CSVs using the instructions in [Part C](docs/part-c-order-tracking.md). Drafts are persisted in SQLite and displayed as unsent.
-
-For built local preview run `npm run build` in `frontend/` before starting FastAPI, and use `http://127.0.0.1:8000` as the configured web origin. Leave the origin empty to disable browser API access. Local development can use in-memory sessions and quotas. Production requires the shared Redis configuration and an exact HTTPS origin.
-
-Frontend checks from `frontend/` are `npm run test`, `npm run lint`, `npm run format`, and `npm run build`. Install Chromium with `npx playwright install chromium` and run `npm run test:e2e` for the mock-backed browser suite. Backend checks use `python -m pytest -W error`, `ruff check .` and `ruff format --check .`. Set `DAILY_BREW_TEST_REDIS_URL` to an isolated Redis instance to include the multi-client integration test.
-
-## Run locally on Windows
-
-Use Python 3.13 and PowerShell from the repository root. With uv on PATH, use `uv` wherever the commands below use `.\.tools\Scripts\uv`. To bootstrap uv using the installed Python and pip:
+With Git, Python 3.13, [uv](https://docs.astral.sh/uv/getting-started/installation/), and Node.js 24 already installed, these Windows PowerShell commands install the locked dependencies, load the synthetic dataset, and run the built site from FastAPI. The target is about five minutes on a typical connection. First-time tool or dependency downloads may take longer.
 
 ```powershell
-python -m venv .tools
-.\.tools\Scripts\python -m pip install uv==0.13.14
-.\.tools\Scripts\uv sync --locked --python 3.13 --no-python-downloads
-.\.venv\Scripts\python -m uvicorn daily_brew.api.main:app --app-dir src --host 127.0.0.1
+git clone --branch prompt16-final-submission https://github.com/Akshay111962/daily-brew-support.git
+cd daily-brew-support
+
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+# Edit .env with the settings below before starting the server.
+uv sync --locked --python 3.13 --no-python-downloads
+$env:PYTHONPATH = "src"
+.\.venv\Scripts\python -m daily_brew.support.import_data
+
+Push-Location frontend
+npm ci
+npm run build
+Pop-Location
+
+.\.venv\Scripts\python -m uvicorn daily_brew.api.main:app --app-dir src --host 127.0.0.1 --port 8016
 ```
 
-Visit [the health endpoint](http://127.0.0.1:8000/health) for `{"status":"ok"}` and [the readiness endpoint](http://127.0.0.1:8000/ready) for chatbot readiness (`200` when configured, `503` when `LLM_API_KEY` or KB files are unavailable). The [interactive API docs](http://127.0.0.1:8000/docs) describe `/health`, `/ready`, and `POST /api/v1/chat`. Stop the server with Ctrl+C.
+| Local `.env` setting | Value or purpose |
+| --- | --- |
+| `DAILY_BREW_WEB_ORIGIN` | `http://127.0.0.1:8016` for the built site |
+| `SUPPORT_STAFF_API_KEY` | Choose a private local credential for staff sign-in |
+| `LLM_API_KEY` | Your Groq key, required for live chatbot replies |
+| `LLM_PROVIDER` / `LLM_MODEL` | Keep the defaults `groq` / `openai/gpt-oss-20b` |
 
-Configuration is optional for `/health`. To customize logging, copy `.env.example` to `.env` and set `DAILY_BREW_LOG_LEVEL` (DEBUG, INFO, WARNING, ERROR, CRITICAL). For `POST /api/v1/chat`, configure `LLM_API_KEY`; optionally set `DAILY_BREW_API_KEY` (required via `X-API-Key` or `Authorization: Bearer` when set; unconfigured deployments block non-loopback callers with `403`) and `DAILY_BREW_RATE_LIMIT_PER_MINUTE` (default `30`). For Part C `/api/v1/internal/*` endpoints, set `SUPPORT_STAFF_API_KEY` (sent via `X-Support-API-Key`; endpoints fail closed with `503` when unset). Application lifecycle events and operational metadata use JSON logs without logging secrets, phone numbers, or message bodies. Uvicorn manages its own server and access logs.
+Open the [storefront](http://127.0.0.1:8016/) and try Brew Buddy. Open the [staff desk](http://127.0.0.1:8016/staff), sign in, and search for `DB10231`. The fixture has 1,000 orders and 120 tickets. All order and ticket records used for the demo are synthetic. `.env` and the SQLite database are ignored by Git. [API docs](http://127.0.0.1:8016/docs) · [Health](http://127.0.0.1:8016/health) · [Readiness](http://127.0.0.1:8016/ready)
 
-## Verify a checkout
+For frontend development, set the origin to `http://127.0.0.1:5173` and run `npm run dev` from `frontend/` while FastAPI is listening on 8000. The Vite dev proxy forwards API requests. [Docker setup and runtime configuration](docs/production-deployment.md)
 
-Run the following from the repository root after syncing the locked environment.
+## Benchmarks
+
+### Brew Buddy · Same 15 questions
+
+Both live runs used Groq GPT-OSS 20B and the same 15 core questions. The optimized row uses only the 15 core records from Prompt 9. Token averages include the two optimized questions handled without a provider call as zero tokens. Average latency uses the recorded `latency_ms` per question. The baseline measures the provider call and parsing, while the optimized run includes local retrieval and verification. Both exclude benchmark pacing. A good answer passes the rubric.
+
+| Run | Avg. input tokens | Avg. output tokens | Est. INR per 1,000 questions | Avg. latency | Good answers |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full-KB baseline | 1,028.60 | 146.67 | ₹21.10 | 561.09 ms | 9/15 |
+| Optimized RAG + verification | 388.80 | 113.93 | ₹9.93 | 526.16 ms | 15/15 |
+
+Estimate for 1,000 questions in INR = `((total input tokens × 0.17 + total output tokens × 0.36) ÷ 1,000,000) × (1,000 ÷ 15) × 92.7024`. This uses uncached Groq USD rates per million tokens and the FBIL reference rate of **₹92.7024 per USD on 11 December 2026**. Costs exclude tax and any cache discounts. The separate Prompt 9 holdout scored 9/10, for 24/25 across both sets. [Baseline](docs/baseline-evaluation.md) · [Optimized run](docs/prompt9-serving-completeness.md) · [Groq pricing](https://console.groq.com/docs/model/openai/gpt-oss-20b) · [RBI exchange rates](https://rbi.org.in/Home.aspx/Scripts/Scripts/scripts/Scripts/Scripts/images/Scripts/Scripts/FS_PaymentsData.aspx?fn=9)
+
+### Order search · 100,000 orders
+
+End-to-end P95 from 200 indexed searches per key was **8.18 ms** by phone, **6.74 ms** by order ID, and **23.40 ms** by AWB. The benchmark opens a fresh database connection per operation. [Queries, method and full results](docs/part-c-order-tracking.md#100000-order-sqlite-benchmark)
+
+## Tests
+
+From the repository root after syncing dependencies:
 
 ```powershell
 .\.venv\Scripts\python -m pytest -W error
 .\.venv\Scripts\ruff check .
 .\.venv\Scripts\ruff format --check .
-git diff --check
-```
-
-See the [architecture](docs/architecture.md), [research and trade-offs](docs/RESEARCH_LOG.md), [Part C engineering report](docs/part-c-order-tracking.md), and [contributor instructions](AGENTS.md).
-
-## Internal order tracking and ticket tools (Part C)
-
-All generated data beyond the 4 sample orders (`DB10231`–`DB10234`) and 2 sample tickets (`T501`–`T502`) is **synthetic** (`seed=20261212`); never place real customer records in Git. The local SQLite database (`data/support.sqlite3`) stays Git-ignored while CSV source fixtures live under `data/`.
-
-```powershell
 $env:PYTHONPATH = "src"
-# 1. Initialize SQLite WAL schema and import the committed synthetic CSVs
-.\.venv\Scripts\python -m daily_brew.support.import_data
-
-# 2. Run the internal support CLI (or omit subcommand for interactive menu)
-.\.venv\Scripts\python -m daily_brew.support.cli search --query 9876500011
-.\.venv\Scripts\python -m daily_brew.support.cli tickets --limit 10
-.\.venv\Scripts\python -m daily_brew.support.cli draft --ticket-id T501 --text "Checked your packed order."
-.\.venv\Scripts\python -m daily_brew.support.cli flags --as-of 2026-12-12T00:00:00Z
-```
-
-Start FastAPI and query protected internal routes with `SUPPORT_STAFF_API_KEY` set:
-
-```powershell
-$env:SUPPORT_STAFF_API_KEY = "replace-with-staff-secret"
-.\.venv\Scripts\python -m uvicorn daily_brew.api.main:app --app-dir src --host 127.0.0.1
-```
-
-```powershell
-curl.exe -X POST http://127.0.0.1:8000/api/v1/internal/orders/search `
-  -H "Content-Type: application/json" -H "X-Support-API-Key: replace-with-staff-secret" `
-  -d '{"query":"DB10231","limit":20,"offset":0}'
-
-curl.exe -H "X-Support-API-Key: replace-with-staff-secret" `
-  "http://127.0.0.1:8000/api/v1/internal/tickets/open?limit=10"
-
-curl.exe -H "X-Support-API-Key: replace-with-staff-secret" `
-  "http://127.0.0.1:8000/api/v1/internal/flags?as_of=2026-12-12T00:00:00Z"
-
-curl.exe -X PUT http://127.0.0.1:8000/api/v1/internal/tickets/T501/draft `
-  -H "Content-Type: application/json" -H "X-Support-API-Key: replace-with-staff-secret" `
-  -d '{"draft_text":"Saved for review; not sent."}'
-```
-
-**100,000-order SQLite benchmark**: Running `scripts/benchmark_sqlite_100k.py` (`N=200` per lookup type, `24.97 MB` temporary WAL DB, `3,743.01 ms` build+index+`ANALYZE`) measured `0.1358 ms` mean (`0.0397 ms` median, `0.3106 ms` P95) for newest-first customer order queries on a warm connection, and `5.8032 ms` / `5.5308 ms` / `11.1119 ms` mean (`8.1777 ms` / `6.7410 ms` / `23.4000 ms` P95) end-to-end across per-operation `SupportRepository.search_orders` calls (`phone` / `order_id` / `awb`). `EXPLAIN QUERY PLAN` confirms index lookups without table scans or temporary sort B-trees. SQLite remains suitable at 1 lakh orders for single-host support workloads; migrate to PostgreSQL when horizontal multi-instance hosting or high concurrent write throughput is needed.
-
-## Ask Brew Buddy and evaluate answers
-
-The [live baseline report](docs/baseline-evaluation.md) records the source revision, measurements and per-question grading. For a comparable run, verify the 16-entry KB and all 15 rubric cases, configure the local Groq key and execute the live evaluation command below once. The runner waits 10 seconds between live requests. Per-call latency excludes that delay; `wall_seconds` includes all 14 waits. A missing `cached_input_tokens` value represents unknown provider cache accounting.
-
-Brew Buddy uses a hybrid sparse RAG pipeline (`daily_brew.chatbot.retrieval`) over 19 parent-validated chunks from [the knowledge base](kb/entries.json) and [retrieval metadata](kb/retrieval_metadata.json), followed by post-generation answer verification (`daily_brew.chatbot.verification`) and narrow deterministic serving repair (`daily_brew.chatbot.response_repair`). Each question runs query normalization, SQLite FTS5 BM25 (with a stdlib BM25 fallback), entity/intent metadata filtering, Reciprocal Rank Fusion (`k=60`), and a CRAG-inspired gate (`SUPPORTED`, `PARTIAL`, or `UNSUPPORTED`). Only relevant chunks are sent to Groq (`SUPPORTED`/`PARTIAL`), while `UNSUPPORTED` questions abstain deterministically with a support-team offer. By default (`--verification deterministic`), replies are checked against evidence contracts, serving answers with unsupported additions are repaired deterministically when `KB-009a`/`KB-010a` evidence is verified, remaining `REVISE` results get at most one LLM correction pass with safe fallback on persistent failure, and `--verification llm` adds an experimental strict JSON Schema verifier. The application has no live order lookup or handoff integration.
-
-For live use, copy `.env.example` to `.env` if you do not already have one. Set `LLM_API_KEY` to your Groq key in the local file or process environment. Keep `LLM_PROVIDER=groq` and `LLM_MODEL=openai/gpt-oss-20b`. These settings are only needed for live chatbot commands.
-
-```powershell
-$env:PYTHONPATH = "src"
-.\.venv\Scripts\python -m daily_brew.chatbot --question "How should I store my beans?"
 .\.venv\Scripts\python -m daily_brew.chatbot --evaluate --mock
-.\.venv\Scripts\python -m daily_brew.chatbot --evaluate --output results/results_prompt4.json
-.\.venv\Scripts\python -m daily_brew.chatbot --evaluate --dataset eval/questions_prompt5.txt --output results/results_prompt5.json
-.\.venv\Scripts\python -m daily_brew.chatbot --evaluate --dataset eval/questions_prompt5.txt --output results/results_prompt6.json
-.\.venv\Scripts\python -m daily_brew.chatbot --evaluate --dataset eval/questions_prompt5.txt --output results/results_prompt7.json
-.\.venv\Scripts\python -m daily_brew.chatbot --evaluate --dataset eval/questions_prompt5.txt --output results/results_prompt8.json
-.\.venv\Scripts\python -m daily_brew.chatbot --evaluate --dataset eval/questions_prompt5.txt --output results/results_prompt9.json
+
+cd frontend
+npm run test
+npm run lint
+npm run format
+npx playwright install chromium
+npm run test:e2e
 ```
 
-Each live evaluation sends the selected question file sequentially (`eval/questions.txt` by default, or a `.txt` path under `eval/` via `--dataset`). Use a separate JSON path under `results/` for each comparison. Omitting `--output` retains `results/results_baseline.json` for the default 15-question live run; custom `--dataset` live runs require `--output` and cannot overwrite frozen evidence (`results_baseline.json`, `results_prompt4.json`, or live `results_prompt5.json`/`results_prompt6.json`). Mock mode works offline and defaults to `results/results_mock.json`. Its fixed answers, null token counts and local timings are development fixtures. See [Prompt 4 comparison](docs/prompt4-evaluation.md), [Prompt 5 evaluation](docs/prompt5-evaluation.md), [Prompt 6 RAG evaluation](docs/prompt6-retrieval-evaluation.md), [Prompt 7 verification evaluation](docs/prompt7-answer-verification.md), [Prompt 8 FastAPI integration](docs/prompt8-fastapi-integration.md), and [Prompt 9 serving completeness](docs/prompt9-serving-completeness.md).
+The mock evaluation runs without Groq. Point `DAILY_BREW_TEST_REDIS_URL` at an isolated Redis instance for the multi-client Python integration test. The browser suite uses API mocks by default. [Real HTTPS test setup](docs/prompt12-production-readiness.md#test-evidence)
 
-For a live run, review each successful answer against [the rubric](eval/expected.md) for required facts, unsupported claims, escalation and medical safety. Accept equivalent English or Hinglish wording. Report errors and the number of answers graded. `status=ok` means the request returned a complete answer. Token counts come from Groq; latency in milliseconds covers the provider call, including network time and response parsing. An unavailable counter is null. The CLI exits unsuccessfully if any request fails and preserves the per-question error codes. Keep benchmark inputs synthetic and outputs local.
+## Security, limits and another week
+
+Production mode requires an exact HTTPS origin and shared Redis. Staff sessions use secure HttpOnly cookies, with origin and CSRF checks on browser writes. The container runs as non-root and was rehearsed with a read-only root filesystem, authenticated Redis, and SQLite backup and restore. Production remains gated on container licensing, trusted provenance and Scout policy recognition. [Release assessment](docs/final-release-assessment.md) · [Recovery procedure](docs/database-backup-recovery.md)
+
+The staff desk uses a shared credential, SQLite assumes a single host, and Brew Buddy cannot inspect an order or hand off a case itself. With another week, add individual staff accounts and an audit trail, broaden multilingual complaint tests, and measure concurrent writes to establish when a PostgreSQL migration is warranted. For an external release, complete the image distribution and provenance review.

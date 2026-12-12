@@ -1,5 +1,10 @@
 # Engineering research
 
+## Prompt 16 submission packaging — 12 December 2026
+
+- Checked the installed Codex CLI 0.177.1 and official session documentation. The terminal supports Markdown export in current documentation. App Server exposes saved thread content. For the retained desktop conversation, selecting user-facing messages from the local record preserved wording and timestamps while excluding raw tools, approvals and local environment details. [Codex export](https://learn.chatgpt.com/docs/developer-commands#export-a-conversation-with-export) · [App Server](https://learn.chatgpt.com/docs/app-server)
+- Compared recorded baseline and optimized cases by exact question text and order before calculating estimates. Used the same uncached input and output price for each run and the FBIL USD/INR reference rate of 92.7024 on 11 December 2026. Rates and token counts support a like-for-like estimate independent of incomplete cache counters. [Groq pricing](https://console.groq.com/docs/model/openai/gpt-oss-20b) · [RBI exchange rates](https://rbi.org.in/Home.aspx/Scripts/Scripts/scripts/Scripts/Scripts/images/Scripts/Scripts/FS_PaymentsData.aspx?fn=9)
+
 ## Prompt 15 verification — 12 December 2026
 
 - Preserve the exact local containerd index and runtime manifest. OCI descriptor and in-toto subject verification checks association. A separate signature/trust check and Scout policy recognition are different gates. Inspect locally before considering a registry flow. [Scout local policy](https://docs.docker.com/scout/policy/local/) · [OCI attestation storage](https://docs.docker.com/build/metadata/attestations/attestation-storage/) · [Containerd image store](https://docs.docker.com/desktop/features/containerd/)

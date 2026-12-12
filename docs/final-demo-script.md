@@ -1,0 +1,14 @@
+# Five-minute Daily Brew demonstration script
+
+**Preparation.** Follow the [quick start](../README.md#five-minute-local-quick-start). Configure Groq and the private local staff credential, import the synthetic fixtures, and open the storefront and staff desk in separate tabs. Sign in before capturing the staff screen so the credential stays out of the recording. Keep [the benchmarks](../README.md#benchmarks) and [AI_NOTES.md](../AI_NOTES.md) open.
+
+| Time | Show and say | Expected behavior |
+| --- | --- | --- |
+| 00:00–00:30 | Open the storefront. Daily Brew addresses two workflows: helping customers get reliable product or support answers, and helping staff find orders and triage tickets. | The customer storefront and Brew Buddy widget load. |
+| 00:30–01:00 | Show the README architecture diagram. React and TypeScript call FastAPI. Brew Buddy retrieves evidence before calling Groq and verifies its reply. The staff desk uses indexed SQLite with WAL. Production sessions and quotas use Redis. | The diagram shows the two request paths and where their data lives. |
+| 01:00–02:15 | Ask “How should I serve Original cold brew?” Then ask “My Daily Brew order arrived damaged. What should I do?” | Brew Buddy offers documented serving options such as chilled or over ice. For damage it asks for the order number and a damage description, offers support review, and avoids promising a refund or replacement. |
+| 02:15–03:30 | Open the staff desk. Search for `DB10231`, then `9876500011` to show customer history, then `DL883201` to find the same shipment by AWB. Show the delayed-shipment and multiple-open-ticket panels. Open `T501` and save “I checked the shipment and will follow up with the latest tracking update.” | `DB10231` is shipped and the phone search also includes `DB10233`. The AWB returns `DB10231`. The edited draft stays unsent and survives refresh. Select 50 rows per page and page the ticket queue to locate `T501`. |
+| 03:30–04:15 | Show the same-15 comparison: 9/15 to 15/15, about ₹21.10 to ₹9.93 per 1,000 questions. Point to the 100,000-order P95s of 8.18 ms by phone, 6.74 ms by ID and 23.40 ms by AWB. Mention staff session security and the open production release gates. | The README shows the comparison, cost basis, and links to measured results and release blockers. |
+| 04:15–05:00 | Explain the documented AI mistake where a prompt-compression change lost the support handoff in Q11. Explain the independent SQLite decision and its benchmark evidence. End with individual staff accounts, a staff audit trail, and broader multilingual coverage as next-week improvements. | The [AI notes](../AI_NOTES.md) connect the failure, correction and database decision to evidence. |
+
+The script is ready for recording. A demonstration recording and share URL are pending.
