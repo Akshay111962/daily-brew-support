@@ -188,14 +188,14 @@ async def browser_chat(
     accept = request.headers.get("accept", "").lower()
     raw_token = request.cookies.get(access.chat_cookie)
     if "text/event-stream" in accept and hasattr(service, "stream_with_session"):
-        token, _, _ = await service.load_or_create_memory(
+        chat_session = await service.load_or_create_memory(
             raw_token if is_valid_session_token(raw_token) else None
         )
         return chat_routes.build_sse_response(
             payload=payload,
             request=request,
             service=service,
-            session_token=token,
+            session=chat_session,
             cookie_name=access.chat_cookie,
             cookie_secure=access.secure,
         )
@@ -224,14 +224,14 @@ async def browser_chat_stream(
 ) -> StreamingResponse:
     await require_quota(request, "chat", access.chat_limit)
     raw_token = request.cookies.get(access.chat_cookie)
-    token, _, _ = await service.load_or_create_memory(
+    chat_session = await service.load_or_create_memory(
         raw_token if is_valid_session_token(raw_token) else None
     )
     return chat_routes.build_sse_response(
         payload=payload,
         request=request,
         service=service,
-        session_token=token,
+        session=chat_session,
         cookie_name=access.chat_cookie,
         cookie_secure=access.secure,
     )

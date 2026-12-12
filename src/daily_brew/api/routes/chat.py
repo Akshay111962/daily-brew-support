@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse
 
 from daily_brew.api.quotas import require_quota
 from daily_brew.api.schemas.chat import ChatRequest, ChatResponse
-from daily_brew.api.services import BrewBuddyService
+from daily_brew.api.services import BrewBuddyService, ChatSession
 from daily_brew.chatbot.baseline import Result
 from daily_brew.chatbot.memory import MEMORY_ABSOLUTE_TTL
 from daily_brew.core.config import APISettings
@@ -134,20 +134,16 @@ def build_sse_response(
     payload: ChatRequest,
     request: Request,
     service: BrewBuddyService,
-    session_token: str | None = None,
+    session: ChatSession | None = None,
     cookie_name: str | None = None,
     cookie_secure: bool = False,
 ) -> StreamingResponse:
-    issued_token: list[str] = []
-
     async def _generate() -> AsyncIterator[str]:
-        async for kind, data, tok in service.stream_with_session(
+        async for kind, data in service.stream_with_session(
             payload.question,
-            session_token=session_token,
+            session=session,
             history=payload.history or None,
         ):
-            if tok and not issued_token:
-                issued_token.append(tok)
             if kind == "delta":
                 yield _sse_event("delta", {"content": str(data)})
             elif kind == "done" and isinstance(data, Result):
@@ -155,6 +151,11 @@ def build_sse_response(
                     code = data.error or "provider_error"
                     _, detail = _PROVIDER_ERROR_MAP.get(
                         code, (502, "Upstream LLM request failed")
+                    )
+                    request.app.state.logger.warning(
+                        "Chat stream failed: code=%s",
+                        code,
+                        extra={"provider_ms": data.llm_latency_ms},
                     )
                     yield _sse_event("error", {"detail": detail})
                     return
@@ -166,10 +167,10 @@ def build_sse_response(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )
-    if cookie_name and session_token:
+    if cookie_name and session:
         resp.set_cookie(
             cookie_name,
-            session_token,
+            session[0],
             max_age=MEMORY_ABSOLUTE_TTL,
             httponly=True,
             secure=cookie_secure,
