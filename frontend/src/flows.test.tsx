@@ -69,6 +69,46 @@ test("chat validates input, shows pending, retries and renders API responses", a
   );
 });
 
+test("chat sends bounded conversation history on follow-up turns", async () => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 200 }))
+    .mockResolvedValueOnce(
+      Response.json({
+        answer: "Cold brew has coffee and water.",
+        status: "answered",
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        answer: "One 200 ml bottle has about 150 mg caffeine.",
+        status: "answered",
+      }),
+    );
+  vi.stubGlobal("fetch", fetchMock);
+  const user = userEvent.setup();
+  render(<Website />);
+  await user.click(screen.getByRole("button", { name: "Open Brew Buddy" }));
+  const input = screen.getByRole("textbox", { name: "Your question" });
+
+  await user.type(input, "Tell me about cold brew.{Enter}");
+  await screen.findByText("Cold brew has coffee and water.");
+
+  await user.type(input, "How much caffeine does it have?{Enter}");
+  await screen.findByText("One 200 ml bottle has about 150 mg caffeine.");
+
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+    question: "Tell me about cold brew.",
+  });
+  expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({
+    question: "How much caffeine does it have?",
+    history: [
+      { role: "user", content: "Tell me about cold brew." },
+      { role: "assistant", content: "Cold brew has coffee and water." },
+    ],
+  });
+});
+
 test("staff requires a session, searches orders, edits and saves a draft, then signs out", async () => {
   const order = {
     order_id: "DB-100",

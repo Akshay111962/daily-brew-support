@@ -633,6 +633,40 @@ class KnowledgeRetriever:
             query=query,
         )
 
+    def search_product_overview(
+        self, product_hint: str, question: str
+    ) -> RetrievalResult:
+        """Retrieve all KB chunks scoped strictly to one Daily Brew product."""
+        start = perf_counter()
+        query = normalize_query(question)
+        product_map: dict[str, tuple[str, ...]] = {
+            "original_cold_brew": ("original_cold_brew", "cold_brew_bottle"),
+            "cold_brew_bottle": ("cold_brew_bottle", "original_cold_brew"),
+            "homemade_cold_brew": ("homemade_cold_brew",),
+            "instant_coffee": ("instant_coffee",),
+            "coffee_beans": ("coffee_beans",),
+        }
+        allowed_products = product_map.get(product_hint)
+        if allowed_products is None:
+            return self.search(question)
+
+        selected = tuple(c for c in self.chunks if c.product in allowed_products)
+        if not selected:
+            return self.search(question)
+
+        evidence_text = format_evidence(selected)
+        elapsed = (perf_counter() - start) * 1000
+        return RetrievalResult(
+            status="SUPPORTED",
+            chunks=selected,
+            missing_details=(),
+            retrieval_latency_ms=elapsed,
+            context_tokens=_estimate_tokens(evidence_text),
+            corrective_retried=False,
+            backend=self.backend_name,
+            query=query,
+        )
+
 
 @lru_cache(maxsize=4)
 def _cached_retriever(kb_resolved: str, meta_resolved: str) -> KnowledgeRetriever:

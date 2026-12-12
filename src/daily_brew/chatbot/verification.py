@@ -720,6 +720,8 @@ def verify_answer(
     retrieval_status: str,
     retrieved_chunks: list[EvidenceChunkInput] | tuple[EvidenceChunkInput, ...],
     missing_details: tuple[str, ...] | list[str] = (),
+    *,
+    overview: bool = False,
 ) -> VerificationResult:
     start = perf_counter()
     issues: list[VerificationIssue] = []
@@ -778,24 +780,25 @@ def verify_answer(
         contract = _CONTRACTS.get(chunk.chunk_id)
         if contract is None:
             continue
-        for rule in contract.required_facts:
-            if rule.skip_if_question_has and any(
-                re.search(p, question, flags=re.IGNORECASE)
-                for p in rule.skip_if_question_has
-            ):
-                continue
-            if not all(
-                re.search(p, normalized_answer, flags=re.IGNORECASE)
-                for p in rule.patterns_all
-            ):
-                issues.append(
-                    VerificationIssue(
-                        category=rule.category,
-                        explanation=rule.explanation,
-                        evidence_chunk_ids=[chunk.chunk_id],
-                        suggested_correction=rule.correction,
+        if not overview:
+            for rule in contract.required_facts:
+                if rule.skip_if_question_has and any(
+                    re.search(p, question, flags=re.IGNORECASE)
+                    for p in rule.skip_if_question_has
+                ):
+                    continue
+                if not all(
+                    re.search(p, normalized_answer, flags=re.IGNORECASE)
+                    for p in rule.patterns_all
+                ):
+                    issues.append(
+                        VerificationIssue(
+                            category=rule.category,
+                            explanation=rule.explanation,
+                            evidence_chunk_ids=[chunk.chunk_id],
+                            suggested_correction=rule.correction,
+                        )
                     )
-                )
         for rule in contract.forbidden_claims:
             if _matches_forbidden(normalized_answer, rule):
                 issues.append(

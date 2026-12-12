@@ -76,7 +76,11 @@ async def chat(
     service: Annotated[BrewBuddyService, Depends(get_chat_service)],
 ) -> ChatResponse:
     logger = request.app.state.logger
-    result = await service.answer_question(payload.question)
+    result = (
+        await service.answer_question(payload.question, history=payload.history)
+        if payload.history
+        else await service.answer_question(payload.question)
+    )
     logger.info(
         "Chat pipeline usage",
         extra={
@@ -103,8 +107,9 @@ async def chat(
         "abstained" if is_abstained else "answered"
     )
     logger.info(
-        "Chat completed: status=%s retrieval=%s decision=%s correction=%s",
+        "Chat completed: status=%s intent=%s retrieval=%s decision=%s correction=%s",
         status,
+        result.intent,
         result.retrieval_status,
         result.final_verification_decision,
         result.correction_attempted,
@@ -115,4 +120,5 @@ async def chat(
         retrieval_status=result.retrieval_status or "UNSUPPORTED",
         verification_decision=result.final_verification_decision or "ABSTAIN",
         correction_attempted=result.correction_attempted,
+        intent=result.intent,
     )

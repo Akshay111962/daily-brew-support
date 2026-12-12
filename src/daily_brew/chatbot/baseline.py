@@ -1,7 +1,19 @@
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from time import perf_counter
 
+from daily_brew.chatbot.catalogue import (
+    ProductCatalogue,
+    ProductCategory,
+    build_budget_response,
+    build_recommendation_response,
+)
+from daily_brew.chatbot.context import (
+    ChatHistoryTurn,
+    extract_conversation_context,
+    resolve_with_context,
+)
 from daily_brew.chatbot.provider import Provider, ProviderError, Usage
 from daily_brew.chatbot.response_repair import repair_serving_response
 from daily_brew.chatbot.retrieval import (
@@ -10,6 +22,11 @@ from daily_brew.chatbot.retrieval import (
     KnowledgeRetriever,
     format_evidence,
     get_retriever,
+)
+from daily_brew.chatbot.routing import (
+    ProductHint,
+    classify_intent,
+    deterministic_social_response,
 )
 from daily_brew.chatbot.verification import (
     LLM_VERIFIER_SCHEMA,
@@ -110,6 +127,9 @@ class Result:
     repair_succeeded: bool = False
     repair_latency_ms: float | None = None
     correction_error: str | None = None
+    intent: str | None = None
+    resolved_question: str | None = None
+    active_product: str | None = None
 
 
 def _build_system_prompt(evidence_text: str, missing_details: tuple[str, ...]) -> str:
@@ -188,9 +208,16 @@ async def _run_verification(
     mode: VerificationMode,
     provider: Provider,
     model: str,
+    *,
+    overview: bool = False,
 ) -> tuple[VerificationResult, float, float, Usage | None, str | None]:
     det = verify_answer(
-        question, answer, retrieval_status, evidence_inputs, missing_details
+        question,
+        answer,
+        retrieval_status,
+        evidence_inputs,
+        missing_details,
+        overview=overview,
     )
     det_ms = det.verification_latency_ms
     if mode != "llm" or not hasattr(provider, "generate_structured"):
@@ -227,6 +254,53 @@ async def _run_verification(
     return combined, det_ms, v_ms, v_reply.usage, None
 
 
+def _to_catalog_category(product: ProductHint | None) -> ProductCategory | None:
+    if product in {"original_cold_brew", "cold_brew_bottle", "homemade_cold_brew"}:
+        return "cold_brew"
+    if product == "instant_coffee":
+        return "instant_coffee"
+    if product == "coffee_beans":
+        return "coffee_beans"
+    return None
+
+
+def _direct_response_result(
+    *,
+    question: str,
+    model: str,
+    latency_ms: float,
+    answer: str,
+    retrieval_status: str,
+    verification_mode: VerificationMode,
+    intent: str,
+    resolved_question: str,
+    active_product: str | None,
+) -> Result:
+    return Result(
+        question,
+        model,
+        latency_ms,
+        "ok",
+        answer=answer,
+        retrieval_status=retrieval_status,
+        retrieved_chunk_ids=[],
+        retrieval_latency_ms=0.0,
+        llm_latency_ms=0.0,
+        context_tokens=0,
+        corrective_retried=False,
+        verification_mode=verification_mode,
+        initial_answer=answer,
+        initial_latency_ms=0.0,
+        deterministic_verification_ms=0.0,
+        llm_verification_ms=0.0,
+        initial_verification_decision="PASS",
+        final_verification_decision="PASS",
+        intent=intent,
+        resolved_question=resolved_question,
+        active_product=active_product,
+    )
+
+
 async def ask(
     question: str,
     provider: Provider,
@@ -234,15 +308,109 @@ async def ask(
     kb: Path = DEFAULT_KB_PATH,
     retriever: KnowledgeRetriever | None = None,
     verification_mode: VerificationMode = "deterministic",
+    *,
+    history: Sequence[ChatHistoryTurn | dict[str, str]] | None = None,
+    catalogue: ProductCatalogue | None = None,
 ) -> Result:
     if not question.strip():
         raise ValueError("A question is required")
+
+    route_start = perf_counter()
+    context = extract_conversation_context(history)
+    resolution = resolve_with_context(question, classify_intent(question), context)
+    route = resolution.route
+    effective_question = resolution.resolved_question
+    is_overview = route.intent == "PRODUCT_DISCOVERY"
+
+    social_answer = deterministic_social_response(route)
+    if social_answer is not None:
+        return _direct_response_result(
+            question=question,
+            model=model,
+            latency_ms=(perf_counter() - route_start) * 1000,
+            answer=social_answer,
+            retrieval_status="DIRECT",
+            verification_mode=verification_mode,
+            intent=route.intent,
+            resolved_question=effective_question,
+            active_product=resolution.active_product,
+        )
+
+    if route.needs_clarification:
+        if route.intent == "CAFFEINE":
+            clarify = (
+                "Could you let me know which Daily Brew coffee you mean—our 200 ml "
+                "cold brew bottle or a cup of instant coffee? If you'd like to "
+                "compare both, just ask!"
+            )
+        else:
+            clarify = (
+                "Which Daily Brew coffee would you like preparation steps for—"
+                "homemade cold brew, Original bottled cold brew, instant coffee, or "
+                "whole coffee beans?"
+            )
+        return _direct_response_result(
+            question=question,
+            model=model,
+            latency_ms=(perf_counter() - route_start) * 1000,
+            answer=clarify,
+            retrieval_status="DIRECT",
+            verification_mode=verification_mode,
+            intent=route.intent,
+            resolved_question=effective_question,
+            active_product=resolution.active_product,
+        )
+
+    if route.intent == "BUDGET_QUERY":
+        active_catalogue = catalogue or ProductCatalogue.from_kb(kb)
+        budget_answer = build_budget_response(
+            active_catalogue,
+            route.budget,
+            category=_to_catalog_category(route.product_hint),
+        )
+        return _direct_response_result(
+            question=question,
+            model=model,
+            latency_ms=(perf_counter() - route_start) * 1000,
+            answer=budget_answer,
+            retrieval_status="CATALOGUE",
+            verification_mode=verification_mode,
+            intent=route.intent,
+            resolved_question=effective_question,
+            active_product=resolution.active_product,
+        )
+
+    if route.intent == "PRODUCT_RECOMMENDATION":
+        active_catalogue = catalogue or ProductCatalogue.from_kb(kb)
+        rec_answer = build_recommendation_response(
+            active_catalogue,
+            category=_to_catalog_category(route.product_hint),
+        )
+        return _direct_response_result(
+            question=question,
+            model=model,
+            latency_ms=(perf_counter() - route_start) * 1000,
+            answer=rec_answer,
+            retrieval_status="CATALOGUE",
+            verification_mode=verification_mode,
+            intent=route.intent,
+            resolved_question=effective_question,
+            active_product=resolution.active_product,
+        )
+
     active_retriever = retriever or get_retriever(kb)
-    retrieval = active_retriever.search(question)
+    if is_overview and route.product_hint is not None:
+        retrieval = active_retriever.search_product_overview(
+            route.product_hint, effective_question
+        )
+    else:
+        retrieval = active_retriever.search(effective_question)
     chunk_ids = [chunk.chunk_id for chunk in retrieval.chunks]
 
     if retrieval.status == "UNSUPPORTED":
-        ver_result = verify_answer(question, ABSTENTION_ANSWER, "UNSUPPORTED", [], ())
+        ver_result = verify_answer(
+            effective_question, ABSTENTION_ANSWER, "UNSUPPORTED", [], ()
+        )
         return Result(
             question,
             model,
@@ -262,6 +430,9 @@ async def ask(
             llm_verification_ms=0.0,
             initial_verification_decision=ver_result.decision,
             final_verification_decision=ver_result.decision,
+            intent=route.intent,
+            resolved_question=effective_question,
+            active_product=resolution.active_product,
         )
 
     evidence_text = format_evidence(retrieval.chunks)
@@ -270,7 +441,7 @@ async def ask(
 
     start = perf_counter()
     try:
-        reply = await provider.generate(model, system, question)
+        reply = await provider.generate(model, system, effective_question)
     except ProviderError as exc:
         init_ms = (perf_counter() - start) * 1000
         usage = exc.usage
@@ -336,7 +507,7 @@ async def ask(
         v_usage1,
         v_err1,
     ) = await _run_verification(
-        question,
+        effective_question,
         init_answer,
         retrieval.status,
         evidence_inputs,
@@ -345,6 +516,7 @@ async def ask(
         verification_mode,
         provider,
         model,
+        overview=is_overview,
     )
     if v_err1 is not None:
         total_llm_ms = init_ms + llm_ver_ms1
@@ -434,7 +606,7 @@ async def ask(
                 rep_usage,
                 rep_err,
             ) = await _run_verification(
-                question,
+                effective_question,
                 repaired.answer,
                 retrieval.status,
                 evidence_inputs,
@@ -443,6 +615,7 @@ async def ask(
                 verification_mode,
                 provider,
                 model,
+                overview=is_overview,
             )
             det_ms_total += rep_det_ms
             llm_ver_ms_total += rep_llm_ms
@@ -455,7 +628,9 @@ async def ask(
 
         if not repair_succeeded:
             corr_attempted = True
-            corr_prompt = _build_correction_prompt(question, init_answer, ver1.issues)
+            corr_prompt = _build_correction_prompt(
+                effective_question, init_answer, ver1.issues
+            )
             c_start = perf_counter()
             try:
                 c_reply = await provider.generate(model, system, corr_prompt)
@@ -473,7 +648,7 @@ async def ask(
                 corr_ms = (perf_counter() - c_start) * 1000
                 corr_usage = c_reply.usage
                 ver2, det_ms2, llm_ver_ms2, v_usage2, v_err2 = await _run_verification(
-                    question,
+                    effective_question,
                     c_reply.answer,
                     retrieval.status,
                     evidence_inputs,
@@ -482,6 +657,7 @@ async def ask(
                     verification_mode,
                     provider,
                     model,
+                    overview=is_overview,
                 )
                 det_ms_total += det_ms2
                 llm_ver_ms_total += llm_ver_ms2
@@ -588,4 +764,7 @@ async def ask(
         repair_succeeded=repair_succeeded,
         repair_latency_ms=repair_latency_ms,
         correction_error=corr_error,
+        intent=route.intent,
+        resolved_question=effective_question,
+        active_product=resolution.active_product,
     )
