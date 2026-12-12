@@ -1,13 +1,15 @@
-FROM node:24-bookworm-slim AS frontend
+# syntax=docker/dockerfile:1
+ARG PYTHON_BASE=python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS frontend
 WORKDIR /build
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-FROM ghcr.io/astral-sh/uv:0.13.14 AS uv
-FROM python:3.13-slim-bookworm AS runtime
-COPY --from=uv /uv /usr/local/bin/uv
+FROM ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8 AS uv
+FROM ${PYTHON_BASE} AS runtime
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -16,7 +18,23 @@ ENV PYTHONUNBUFFERED=1 \
     DAILY_BREW_MODE=production \
     PATH="/app/.venv/bin:$PATH"
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --no-python-downloads \
+RUN --mount=type=bind,from=uv,source=/uv,target=/usr/local/bin/uv \
+    set -eux; \
+    set --; \
+    for package in libc6 libc-bin libsqlite3-0 openssl libssl3 libssl3t64 \
+        util-linux util-linux-extra mount libblkid1 libmount1 libsmartcols1 libuuid1 \
+        libpam0g libpam-modules libpam-modules-bin libpam-runtime zlib1g perl-base \
+        passwd login libzstd1; do \
+        if [ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null || true)" = installed ]; then \
+            set -- "$@" "$package"; \
+        fi; \
+    done; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade --no-install-recommends "$@"; \
+    rm -rf /var/lib/apt/lists/*; \
+    /usr/local/bin/python -m pip uninstall --yes pip; \
+    rm -rf /usr/local/lib/python3.13/ensurepip/_bundled; \
+    uv sync --locked --no-dev --no-python-downloads \
     && groupadd --system --gid 10001 brew \
     && useradd --system --uid 10001 --gid brew --no-create-home brew \
     && install -d -o brew -g brew /app/data

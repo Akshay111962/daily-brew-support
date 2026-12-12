@@ -25,6 +25,20 @@ Staff enter the credential at `/staff`. HTTPS uses a host-only `__Host-` cookie 
 
 ## Build and start
 
+### Prompt 14 candidate and attestations
+
+Build the pinned Trixie candidate locally and record its exact image digest. BuildKit mounts uv for the locked install and the runtime filesystem excludes pip. The Debian update step uses current signed repository indexes, so a later build can resolve newer system packages.
+
+```powershell
+docker buildx build --pull --sbom=true --provenance=mode=max -t daily-brew:prompt14-candidate .
+docker image inspect daily-brew:prompt14-candidate
+docker image save --output results/prompt14/candidate.oci.tar daily-brew:prompt14-candidate
+docker scout cves local://daily-brew:prompt14-candidate
+docker scout policy local://daily-brew:prompt14-candidate
+```
+
+Create the ignored evidence directory before exporting. Keep build arguments public. Supply application secrets at runtime. Docker Scout may send image metadata and package inventory to its service, so confirm the intended data flow before scanning organization images. On an engine without local attestation persistence, use the Buildx OCI exporter and verify both predicates and their subject digest from the exported index. Review policy and distribution obligations before promoting the candidate. [Prompt 14 measurements](prompt14-security-remediation.md)
+
 ### Resume container verification
 
 Confirm `docker version` reports a server, then run from the repository root:
