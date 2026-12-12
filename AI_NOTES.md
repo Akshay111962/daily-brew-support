@@ -20,6 +20,14 @@ Fill entries as events occur. Link to a diff, test, issue or review that support
 
 ## Independent engineering decision
 
+### SQLite instead of PostgreSQL
+
+The project author chose SQLite with indexed queries for the internal order-tracking system. The assignment initially required about 1,000 orders. PostgreSQL would have added infrastructure and deployment complexity. SQLite supports indexing, transactions and WAL mode without a separate database server. The author chose to validate performance through a benchmark before adding that infrastructure.
+
+The author identified PostgreSQL as the alternative. The available record does not establish an original AI recommendation to use PostgreSQL, so this entry records the author's decision without attributing a recommendation.
+
+With 100,000 orders and 200 queries per lookup type, end-to-end P95 was **8.18 ms** for phone, **6.74 ms** for order ID and **23.40 ms** for AWB. Each lookup stayed below 25 ms in the measured setup. PostgreSQL remains a migration option for horizontal scaling and concurrent write-heavy workloads. [100,000-order benchmark](docs/part-c-order-tracking.md#100000-order-sqlite-benchmark)
+
 ### Prompt 15 verification observation
 
 The initial Docker rehearsal allowed eight seconds for shutdown with an open TLS connection. Uvicorn was still waiting for connections, and Docker exited the container with code 137. A five-second Uvicorn drain inside a fifteen-second Docker grace period passed the second run on the same image. The runbook records the tested runtime override. [Release assessment](docs/final-release-assessment.md)
@@ -31,5 +39,3 @@ The first backup publisher used hard links on Windows and POSIX. Windows denied 
 ### Prompt 12 verification observation
 
 The first desktop Playwright staff run selected an order ID globally. The same ID was in the order search results and in a closed ticket’s latest-order details, so Playwright rejected the ambiguous locator. I gave the search section an accessible name and scoped the assertion to it. The full three-viewport browser rerun passed all seven applicable tests. [Staff browser test](frontend/e2e/staff.spec.ts)
-
-Pending input from the engineer. Record the problem, alternatives considered, the engineer's choice and rationale, and evidence of the outcome.
